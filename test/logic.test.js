@@ -7,6 +7,15 @@ assert.deepEqual(extractSlots('Randevu: 12.12.2026 09:30'), [{ iso: '2026-12-12'
 assert.deepEqual(extractSlots('5/1/2027'), [{ iso: '2027-01-05', time: '' }]);
 assert.deepEqual(extractSlots('12 Aralık 2026 Cumartesi 09:30'), [{ iso: '2026-12-12', time: '09:30' }]);
 assert.deepEqual(extractSlots('3 Mayıs 2027'), [{ iso: '2027-05-03', time: '' }]);
+// büyük harfli Türkçe aylar (İ/I dönüşümü)
+assert.deepEqual(extractSlots('12 ARALIK 2026 09:30'), [{ iso: '2026-12-12', time: '09:30' }]);
+assert.deepEqual(extractSlots('5 NİSAN 2027 · 3 MAYIS 2027 · 15 HAZİRAN 2027 · 20 EKİM 2026 · 10 KASIM 2026').map((s) => s.iso), [
+  '2026-10-20',
+  '2026-11-10',
+  '2027-04-05',
+  '2027-05-03',
+  '2027-06-15',
+]);
 // geçersiz tarih ve yinelenen
 assert.deepEqual(extractSlots('31.02.2026'), []);
 assert.equal(extractSlots('12.12.2026 09:30 ... 12.12.2026 09:30').length, 1);

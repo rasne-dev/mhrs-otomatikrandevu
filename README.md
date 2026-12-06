@@ -2,7 +2,9 @@
 
 MHRS'de sürekli gittiğin doktor/klinik için belirlediğin tarih aralığında randevu açılırsa bildirim verir; istersen otomatik almayı dener.
 
-> **Durum: 0.1.0 — gerçek MHRS üzerinde henüz test edilmedi.** Önce "Deneme modu" ile dene.
+> **Uyarı:** Bu proje yalnızca **test ve kişisel takip amaçlıdır**. MHRS'nin kendi alarm sistemi ileri bir tarihte randevu göründüğünde kurulamadığı için, sürekli gittiğiniz kendi doktorunuzda yakın tarihte iptal/boşluk açılırsa haberdar olabilmeniz amacıyla hazırlanmıştır. Toplu veya kötüye kullanıma yönelik değildir; kullanım sorumluluğu kullanıcıya aittir.
+>
+> **Durum: 0.1.1 — gerçek MHRS üzerinde henüz test edilmedi.** Önce "Deneme modu" ile dene.
 
 ## Kurulum
 1. Tampermonkey kur.
