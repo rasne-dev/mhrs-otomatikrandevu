@@ -4,8 +4,8 @@ Tampermonkey userscript: MHRS'de kullanıcının seçtiği doktor/klinik için t
 
 ## Mimari (doğrulanmış)
 - Tek dosya: `mhrs-otomatikrandevu.user.js` (derleme yok, bağımlılık yok).
-- Üst kısım: saf mantık (`extractSlots`, `filterSlots`, `randInt`, `todayISO`). Node'da `require` edilince yalnızca bunlar export edilir, UI kurulmaz.
-- Alt kısım: Shadow DOM panel, kontrol döngüsü (`cycle`), captcha/oturum/hız sınırı tespiti (`detectBlock`), otomatik alma (`tryBook`).
+- Üst kısım: saf mantık (`extractSlots`, `filterSlots`, `randInt`, `todayISO`, `parseNtfyTopic`). Node'da `require` edilince yalnızca bunlar export edilir, UI kurulmaz.
+- Alt kısım: Shadow DOM panel, kontrol döngüsü (`cycle`), captcha/oturum/hız sınırı tespiti (`detectBlock`), opsiyonel `ntfy.sh` telefon bildirimi (`sendNtfy`, `@grant GM_xmlhttpRequest` + `@connect ntfy.sh`), otomatik alma (`tryBook`).
 - Ayarlar `GM_getValue/GM_setValue` ile `cfg` anahtarında JSON saklanır.
 - MHRS DOM seçicileri **doğrulanmadı**; metin tabanlı bulma + kullanıcının "alan seç" ile kaydettiği CSS yolu kullanılır.
 

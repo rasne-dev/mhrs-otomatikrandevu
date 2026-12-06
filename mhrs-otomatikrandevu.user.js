@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.1.1
+// @version      0.1.2
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -10,6 +10,8 @@
 // @noframes
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @grant        GM_xmlhttpRequest
+// @connect      ntfy.sh
 // ==/UserScript==
 
 (function () {
@@ -61,14 +63,21 @@
 
   const fmt = (s) => s.iso.split('-').reverse().join('.') + (s.time ? ' ' + s.time : '');
 
+  // Kullanıcı sadece kanal adı (mhrs-abc123) ya da tam URL (https://ntfy.sh/mhrs-abc123) girebilir.
+  function parseNtfyTopic(raw) {
+    if (typeof raw !== 'string') return '';
+    const cleaned = raw.trim().replace(/^https?:\/\/ntfy\.sh\//i, '').replace(/^\/+|\/+$/g, '');
+    return /^[A-Za-z0-9_-]{1,64}$/.test(cleaned) ? cleaned : '';
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt };
+    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic };
     return;
   }
 
   /* ================= Ayarlar & durum ================= */
 
-  const DEFAULTS = { from: '', to: '', minSec: 45, maxSec: 120, autoBook: false, dryRun: true, scopeSel: '', searchSel: '', running: false };
+  const DEFAULTS = { from: '', to: '', minSec: 45, maxSec: 120, autoBook: false, dryRun: true, scopeSel: '', searchSel: '', ntfyTopic: '', running: false };
   function normalizeCfg(raw) {
     const c = Object.assign({}, DEFAULTS, raw && typeof raw === 'object' ? raw : {});
     c.minSec = Math.max(30, Number(c.minSec) || DEFAULTS.minSec);
@@ -80,6 +89,7 @@
     c.to = typeof c.to === 'string' ? c.to : '';
     c.scopeSel = typeof c.scopeSel === 'string' ? c.scopeSel : '';
     c.searchSel = typeof c.searchSel === 'string' ? c.searchSel : '';
+    c.ntfyTopic = typeof c.ntfyTopic === 'string' ? parseNtfyTopic(c.ntfyTopic) : '';
     return c;
   }
   let cfg = (() => {
@@ -113,7 +123,9 @@
       #bd{padding:8px;display:grid;gap:6px}
       .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
       label{display:flex;gap:4px;align-items:center}
-      input[type=date],input[type=number]{font:inherit;padding:2px 4px;max-width:100%}input[type=number]{width:56px}
+      input[type=date],input[type=number],input[type=text]{font:inherit;padding:2px 4px;max-width:100%}input[type=number]{width:56px}
+      .grow{flex:1;min-width:0}
+      #ntfy{flex:1;min-width:0}
       button{font:inherit;padding:3px 8px;cursor:pointer}
       button:disabled{opacity:.55;cursor:not-allowed}
       button:focus-visible,input:focus-visible{outline:2px solid #08f;outline-offset:1px}
@@ -132,6 +144,7 @@
         <div class="row"><label>Kontrol aralığı (sn) <input type="number" id="minSec" min="30"> – <input type="number" id="maxSec" min="40"></label></div>
         <div class="row"><button id="pickScope" type="button">Sonuç alanı seç</button><small id="scopeInfo"></small><button id="clrScope" class="clr" type="button" aria-label="Sonuç alanını sıfırla" hidden>×</button></div>
         <div class="row"><button id="pickBtn" type="button">Ara butonu seç</button><small id="btnInfo"></small><button id="clrBtn" class="clr" type="button" aria-label="Ara butonunu sıfırla" hidden>×</button></div>
+        <div class="row"><label class="grow">ntfy kanalı <input type="text" id="ntfy" placeholder="ör. mhrs-gizli-8x4k" autocomplete="off" spellcheck="false"></label><button id="testNtfy" type="button">Test</button></div>
         <label><input type="checkbox" id="auto"> Otomatik al</label>
         <label><input type="checkbox" id="dry"> Deneme modu (tıklama yapma)</label>
         <p id="err" role="alert" hidden></p>
@@ -169,6 +182,8 @@
     $('clrScope').hidden = !cfg.scopeSel;
     $('btnInfo').textContent = cfg.searchSel ? 'seçili' : 'otomatik ("Randevu Ara")';
     $('clrBtn').hidden = !cfg.searchSel;
+    $('ntfy').value = cfg.ntfyTopic;
+    $('testNtfy').disabled = !cfg.ntfyTopic;
     $('go').textContent = cfg.running ? 'Durdur' : 'Başlat';
     $('dry').disabled = !cfg.autoBook;
     validateRange();
@@ -196,7 +211,43 @@
       o.start(t); o.stop(t + 0.32);
     }
   }
-  function notify(title, body) {
+  const toAsciiHeader = (s) => s
+    .replace(/ğ/g, 'g').replace(/Ğ/g, 'G')
+    .replace(/ü/g, 'u').replace(/Ü/g, 'U')
+    .replace(/ş/g, 's').replace(/Ş/g, 'S')
+    .replace(/ı/g, 'i').replace(/İ/g, 'I')
+    .replace(/ö/g, 'o').replace(/Ö/g, 'O')
+    .replace(/ç/g, 'c').replace(/Ç/g, 'C')
+    .replace(/[^\x20-\x7E]/g, '');
+
+  function sendNtfy(title, body, opts = {}) {
+    const topic = opts.topic || cfg.ntfyTopic;
+    if (!topic || typeof GM_xmlhttpRequest !== 'function') return Promise.resolve(false);
+    return new Promise((resolve) => {
+      try {
+        GM_xmlhttpRequest({
+          method: 'POST',
+          url: 'https://ntfy.sh/' + encodeURIComponent(topic),
+          data: body,
+          headers: {
+            'Content-Type': 'text/plain; charset=utf-8',
+            Title: toAsciiHeader(title),
+            Priority: opts.priority || 'high',
+            Tags: opts.tags || 'bell',
+          },
+          timeout: 8000,
+          onload: (r) => resolve(r.status >= 200 && r.status < 300),
+          onerror: () => resolve(false),
+          ontimeout: () => resolve(false),
+        });
+      } catch (e) {
+        console.warn('[MHRS Takipçi] ntfy hatası:', e);
+        resolve(false);
+      }
+    });
+  }
+
+  function notify(title, body, ntfyOpts) {
     try {
       if ('Notification' in window && Notification.permission === 'granted') new Notification(title, { body, requireInteraction: true });
     } catch (e) { /* bildirim desteklenmiyor */ }
@@ -207,6 +258,7 @@
       }, { once: true });
     }
     document.title = '🔔 ' + title;
+    if (cfg.ntfyTopic) sendNtfy(title, body, ntfyOpts);
   }
 
   /* ================= Sayfa etkileşimi ================= */
@@ -355,7 +407,7 @@
 
   function halt(reason) {
     log('DURDU: ' + reason);
-    notify('MHRS Takipçi durdu', reason); alarm(3);
+    notify('MHRS Takipçi durdu', reason, { priority: 'default', tags: 'warning' }); alarm(3);
     stop(reason);
   }
 
@@ -385,7 +437,7 @@
   async function onMatch(scope, matches) {
     const list = matches.slice(0, 5).map(fmt).join(', ');
     log('UYGUN: ' + list);
-    notify('MHRS: randevu açıldı!', list); alarm();
+    notify('MHRS: randevu açıldı!', list, { priority: 'high', tags: 'calendar,bell' }); alarm();
     cfg.running = false; save(); clearTimeout(timer);
     const reason = cfg.autoBook ? await tryBook(scope, matches[0]) : 'eşleşme bulundu';
     stop(reason);
@@ -435,9 +487,25 @@
     cfg.minSec = Math.max(30, +$('minSec').value || DEFAULTS.minSec);
     cfg.maxSec = Math.max(cfg.minSec + 10, +$('maxSec').value || DEFAULTS.maxSec);
     cfg.autoBook = $('auto').checked; cfg.dryRun = $('dry').checked;
+    const rawNtfy = $('ntfy').value.trim();
+    const parsedNtfy = parseNtfyTopic(rawNtfy);
+    if (rawNtfy && !parsedNtfy) {
+      setErr('ntfy kanalı yalnızca harf, rakam, "-" ve "_" içerebilir.');
+      return false;
+    }
+    cfg.ntfyTopic = parsedNtfy;
     save(); render();
+    return true;
   };
-  ['from', 'to', 'minSec', 'maxSec', 'auto', 'dry'].forEach((id) => $(id).addEventListener('change', readCfg));
+  ['from', 'to', 'minSec', 'maxSec', 'auto', 'dry', 'ntfy'].forEach((id) => $(id).addEventListener('change', readCfg));
+  $('ntfy').addEventListener('input', () => { $('testNtfy').disabled = !parseNtfyTopic($('ntfy').value); });
+  $('testNtfy').addEventListener('click', async () => {
+    if (!readCfg() || !cfg.ntfyTopic) return;
+    $('testNtfy').disabled = true;
+    const ok = await sendNtfy('MHRS Takipçi Test', 'Telefon bildirimi çalışıyor.', { priority: 'default', tags: 'white_check_mark' });
+    $('testNtfy').disabled = !cfg.ntfyTopic;
+    log(ok ? 'Telefona test bildirimi gönderildi.' : 'Test bildirimi gönderilemedi; internet bağlantını ve kanal adını kontrol et.');
+  });
 
   $('d7').addEventListener('click', () => { $('from').value = todayISO(); $('to').value = todayISO(7); readCfg(); });
   $('pickScope').addEventListener('click', async () => { const s = await pick('Sonuç alanı'); if (s) { cfg.scopeSel = s; save(); render(); log('Sonuç alanı kaydedildi.'); } });
@@ -456,7 +524,7 @@
 
   $('go').addEventListener('click', () => {
     if (cfg.running) { stop('elle durduruldu'); log('Durduruldu.'); return; }
-    readCfg();
+    if (!readCfg()) return;
     if (!validateRange()) { log('Bitiş tarihi başlangıçtan önce olamaz.'); return; }
     ensureAudio();
     if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();

@@ -1,6 +1,6 @@
 // Saf mantık testleri: node test/logic.test.js
 const assert = require('node:assert/strict');
-const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt } = require('../mhrs-otomatikrandevu.user.js');
+const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic } = require('../mhrs-otomatikrandevu.user.js');
 
 // tarih biçimleri
 assert.deepEqual(extractSlots('Randevu: 12.12.2026 09:30'), [{ iso: '2026-12-12', time: '09:30' }]);
@@ -31,4 +31,11 @@ assert.equal(todayISO(7, new Date(2026, 11, 28)), '2027-01-04');
 assert.equal(validISO(2026, 2, 30), null);
 assert.equal(randInt(45, 120, () => 0), 45);
 assert.equal(randInt(45, 120, () => 0.999999), 120);
+// ntfy kanal adı ayrıştırma
+assert.equal(parseNtfyTopic('mhrs-takip_123'), 'mhrs-takip_123');
+assert.equal(parseNtfyTopic('  https://ntfy.sh/mhrs-gizli-9x/  '), 'mhrs-gizli-9x');
+assert.equal(parseNtfyTopic('http://ntfy.sh/test_kanal'), 'test_kanal');
+assert.equal(parseNtfyTopic(''), '');
+assert.equal(parseNtfyTopic('geçersiz kanal!'), '');
+assert.equal(parseNtfyTopic('https://baskasite.com/abc'), '');
 console.log('Tüm testler geçti');

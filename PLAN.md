@@ -14,7 +14,7 @@ MHRS'nin kendi alarmı yalnızca "hiç randevu yoksa" çalışıyor. Hedef: sür
 |---|---|---|
 | 0.1.0 | Panel, tarih aralığı, jitter'lı kontrol, tarayıcı bildirimi + alarm, captcha/oturum/hız sınırı durdurma, alan/buton seçici, otomatik alma (deneme modlu) | Yazıldı, gerçek MHRS'de **test edilmedi** |
 | 0.2.0 | Gerçek MHRS testinden çıkan seçici/akış düzeltmeleri; saat aralığı filtresi (ör. sadece sabah) | Planlı |
-| 0.3.0 | Telefona bildirim (ntfy/Telegram) — **kullanıcı onayı gerekli** (dış servise veri gider) | Karar bekliyor |
+| 0.3.0 | Telefona ücretsiz bildirim (`ntfy.sh`) — yalnızca tarih/saat veya durma uyarısı gider | Eklendi (kullanıcı onayıyla) |
 | 0.4.0 | Birden çok doktor/profil, günlük istek tavanı, çalışma saati penceresi | Fikir |
 
 ## Riskler
