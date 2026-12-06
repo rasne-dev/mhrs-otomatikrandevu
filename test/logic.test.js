@@ -1,0 +1,25 @@
+// Saf mantık testleri: node test/logic.test.js
+const assert = require('node:assert/strict');
+const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt } = require('../mhrs-otomatikrandevu.user.js');
+
+// tarih biçimleri
+assert.deepEqual(extractSlots('Randevu: 12.12.2026 09:30'), [{ iso: '2026-12-12', time: '09:30' }]);
+assert.deepEqual(extractSlots('5/1/2027'), [{ iso: '2027-01-05', time: '' }]);
+assert.deepEqual(extractSlots('12 Aralık 2026 Cumartesi 09:30'), [{ iso: '2026-12-12', time: '09:30' }]);
+assert.deepEqual(extractSlots('3 Mayıs 2027'), [{ iso: '2027-05-03', time: '' }]);
+// geçersiz tarih ve yinelenen
+assert.deepEqual(extractSlots('31.02.2026'), []);
+assert.equal(extractSlots('12.12.2026 09:30 ... 12.12.2026 09:30').length, 1);
+// sıralama
+assert.deepEqual(extractSlots('20.12.2026 ve 10.12.2026').map((s) => s.iso), ['2026-12-10', '2026-12-20']);
+// aralık filtresi (uçlar dahil)
+const s = extractSlots('07.12.2026 14.12.2026 15.12.2026');
+assert.deepEqual(filterSlots(s, '2026-12-07', '2026-12-14').map(fmt), ['07.12.2026', '14.12.2026']);
+assert.equal(filterSlots(s, '2026-12-08', '').length, 2);
+assert.equal(filterSlots(s, '', '').length, 3);
+// yardımcılar
+assert.equal(todayISO(7, new Date(2026, 11, 28)), '2027-01-04');
+assert.equal(validISO(2026, 2, 30), null);
+assert.equal(randInt(45, 120, () => 0), 45);
+assert.equal(randInt(45, 120, () => 0.999999), 120);
+console.log('Tüm testler geçti');

@@ -1,0 +1,23 @@
+# AGENTS.md — mhrs-otomatikrandevu
+
+Tampermonkey userscript: MHRS'de kullanıcının seçtiği doktor/klinik için tarih aralığında randevu açılınca bildirir; opsiyonel olarak otomatik almayı dener.
+
+## Mimari (doğrulanmış)
+- Tek dosya: `mhrs-otomatikrandevu.user.js` (derleme yok, bağımlılık yok).
+- Üst kısım: saf mantık (`extractSlots`, `filterSlots`, `randInt`, `todayISO`). Node'da `require` edilince yalnızca bunlar export edilir, UI kurulmaz.
+- Alt kısım: Shadow DOM panel, kontrol döngüsü (`cycle`), captcha/oturum/hız sınırı tespiti (`detectBlock`), otomatik alma (`tryBook`).
+- Ayarlar `GM_getValue/GM_setValue` ile `cfg` anahtarında JSON saklanır.
+- MHRS DOM seçicileri **doğrulanmadı**; metin tabanlı bulma + kullanıcının "alan seç" ile kaydettiği CSS yolu kullanılır.
+
+## Kurallar
+- Kullanıcı kimlik bilgisine (TC/şifre) dokunma, loglama, saklama.
+- Captcha/güvenlik doğrulamasını aşmaya çalışma; algılayınca dur ve bildir.
+- Otomatik alma varsayılan kapalı, deneme modu varsayılan açık kalmalı.
+- Kontrol aralığı alt sınırı 30 sn; sabit aralık kullanma (jitter + backoff).
+- Dış servise veri gönderen özellik (ör. ntfy/Telegram) eklemeden önce kullanıcıya sor.
+- Yeni davranış/ayar eklenirse `@version` artır (Tampermonkey yalnızca artışta günceller).
+
+## Doğrulama
+- `node --check mhrs-otomatikrandevu.user.js`
+- `node test/logic.test.js`
+- Gerçek MHRS üzerinde elle test gerekli (otomatik test yok).
