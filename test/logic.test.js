@@ -1,6 +1,6 @@
 // Saf mantık testleri: node test/logic.test.js
 const assert = require('node:assert/strict');
-const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText } = require('../mhrs-otomatikrandevu.user.js');
+const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, extractCardSignature } = require('../mhrs-otomatikrandevu.user.js');
 
 // tarih biçimleri
 assert.deepEqual(extractSlots('Randevu: 12.12.2026 09:30'), [{ iso: '2026-12-12', time: '09:30' }]);
@@ -42,4 +42,10 @@ assert.equal(parseNtfyTopic('https://baskasite.com/abc'), '');
 assert.equal(isNoResultText('Aradığınız kriterlerde özelliklerinize uygun randevu bulunamamıştır. "Alternatif Hastaneler" sekmesinden en erken 08.12.2026 09:00 tarihine randevu alabilirsiniz. (RND4023)'), true);
 assert.equal(isNoResultText('Aradığınız kriterlere uygun sonuç bulunamamıştır.'), true);
 assert.equal(isNoResultText('Dr. Örnek - 12.12.2026 09:30 Randevu Al'), false);
+// saat aralığı filtresi (saat bilgisi olmayan slotlar korunur)
+const ts = extractSlots('10.12.2026 08:15 · 10.12.2026 09:30 · 10.12.2026 14:00 · 11.12.2026');
+assert.deepEqual(filterSlots(ts, '2026-12-10', '2026-12-11', '08:30', '12:00').map(fmt), ['10.12.2026 09:30', '11.12.2026']);
+assert.deepEqual(filterSlots(ts, '2026-12-10', '2026-12-10', '09:00', '').map(fmt), ['10.12.2026 09:30', '10.12.2026 14:00']);
+// favori kart imzası
+assert.equal(extractCardSignature('İSTANBUL(ANADOLU)\nİç Hastalıkları (Dahiliye)\n-\nRandevu Al\nSil'), 'İSTANBUL(ANADOLU) İç Hastalıkları (Dahiliye)');
 console.log('Tüm testler geçti');

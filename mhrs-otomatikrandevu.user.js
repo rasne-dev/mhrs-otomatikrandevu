@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.2.4
+// @version      0.2.5
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -47,9 +47,17 @@
     return out.sort((a, b) => (a.iso + a.time).localeCompare(b.iso + b.time));
   }
 
-  // from/to: 'YYYY-MM-DD' (dahil). Boş = sınırsız.
-  function filterSlots(slots, from, to) {
-    return slots.filter((s) => (!from || s.iso >= from) && (!to || s.iso <= to));
+  // from/to: 'YYYY-MM-DD' (dahil). timeFrom/timeTo: 'HH:MM' (dahil, sadece saat bilgisi olan slotlara uygulanır). Boş = sınırsız.
+  function filterSlots(slots, from, to, timeFrom = '', timeTo = '') {
+    return slots.filter((s) => {
+      if (from && s.iso < from) return false;
+      if (to && s.iso > to) return false;
+      if (s.time) {
+        if (timeFrom && s.time < timeFrom) return false;
+        if (timeTo && s.time > timeTo) return false;
+      }
+      return true;
+    });
   }
 
   function randInt(min, max, rnd = Math.random) {
@@ -75,14 +83,25 @@
     return /uygun\s+(randevu|sonuç)\s+bulunam(amıştır|adı)|\bRND4023\b/i.test(text || '');
   }
 
+  // Favori kartındaki doktor/klinik metnini buton etiketlerinden temizleyerek özetler.
+  function extractCardSignature(rawText) {
+    if (typeof rawText !== 'string') return '';
+    return rawText
+      .replace(/\b(Randevu\s*Al|Randevu\s*Ara|Sil)\b/gi, ' ')
+      .replace(/[•|·\-–—]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 80);
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText };
+    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, extractCardSignature };
     return;
   }
 
   /* ================= Ayarlar & durum ================= */
 
-  const DEFAULTS = { from: '', to: '', minSec: 45, maxSec: 120, autoBook: false, dryRun: true, scopeSel: '', searchSel: '', searchLabel: '', ntfyTopic: '', running: false };
+  const DEFAULTS = { from: '', to: '', timeFrom: '', timeTo: '', minSec: 45, maxSec: 120, autoBook: false, dryRun: true, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', ntfyTopic: '', running: false };
   function normalizeCfg(raw) {
     const c = Object.assign({}, DEFAULTS, raw && typeof raw === 'object' ? raw : {});
     c.minSec = Math.max(30, Number(c.minSec) || DEFAULTS.minSec);
@@ -92,9 +111,12 @@
     c.running = !!c.running;
     c.from = typeof c.from === 'string' ? c.from : '';
     c.to = typeof c.to === 'string' ? c.to : '';
+    c.timeFrom = typeof c.timeFrom === 'string' ? c.timeFrom : '';
+    c.timeTo = typeof c.timeTo === 'string' ? c.timeTo : '';
     c.scopeSel = typeof c.scopeSel === 'string' ? c.scopeSel : '';
     c.searchSel = typeof c.searchSel === 'string' ? c.searchSel : '';
     c.searchLabel = typeof c.searchLabel === 'string' ? c.searchLabel : '';
+    c.searchCardText = typeof c.searchCardText === 'string' ? c.searchCardText : '';
     c.ntfyTopic = typeof c.ntfyTopic === 'string' ? parseNtfyTopic(c.ntfyTopic) : '';
     return c;
   }
@@ -107,7 +129,7 @@
 
   let timer = null, tickTimer = null, nextAt = 0, backoff = 1, busy = false, cancelBook = false, origTitle = null, cancelActivePick = null;
   const logLines = [];
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const sleep = (ms) => (window.__nativeDelay ? window.__nativeDelay(ms) : new Promise((r) => setTimeout(r, ms)));
   const isVisible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
   const labelOf = (el) => (el.innerText || el.value || el.getAttribute('aria-label') || '').trim();
   const safeQuery = (sel) => { try { return sel ? document.querySelector(sel) : null; } catch (e) { return null; } };
@@ -136,7 +158,7 @@
       #bd{padding:8px;display:grid;gap:6px}
       .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
       label{display:flex;gap:4px;align-items:center}
-      input[type=date],input[type=number],input[type=text]{font:inherit;padding:2px 4px;max-width:100%}input[type=number]{width:56px}
+      input[type=date],input[type=time],input[type=number],input[type=text]{font:inherit;padding:2px 4px;max-width:100%}input[type=number]{width:56px}
       .grow{flex:1;min-width:0}
       #ntfy{flex:1;min-width:0}
       button{font:inherit;padding:3px 8px;cursor:pointer}
@@ -154,6 +176,7 @@
       <div id="bd">
         <div class="row"><label>Başlangıç <input type="date" id="from"></label><label>Bitiş <input type="date" id="to"></label></div>
         <div class="row"><button id="d1" type="button">Yarına kadar</button><button id="d3" type="button">3 gün</button><button id="d5" type="button">5 gün</button><button id="d7" type="button">7 gün</button></div>
+        <div class="row"><label>Saat <input type="time" id="timeFrom"></label><label>– <input type="time" id="timeTo"></label></div>
         <div class="row"><label>Kontrol aralığı (sn) <input type="number" id="minSec" min="30"> – <input type="number" id="maxSec" min="40"></label></div>
         <div class="row"><button id="pickScope" type="button">Sonuç alanı seç</button><small id="scopeInfo"></small><button id="clrScope" class="clr" type="button" aria-label="Sonuç alanını sıfırla" hidden>×</button></div>
         <div class="row"><button id="pickBtn" type="button">Ara butonu seç</button><small id="btnInfo"></small><button id="clrBtn" class="clr" type="button" aria-label="Ara butonunu sıfırla" hidden>×</button></div>
@@ -188,6 +211,10 @@
       setErr('Bitiş tarihi başlangıç tarihinden önce olamaz.');
       return false;
     }
+    if (cfg.timeTo && cfg.timeFrom && cfg.timeTo < cfg.timeFrom) {
+      setErr('Bitiş saati başlangıç saatinden önce olamaz.');
+      return false;
+    }
     setErr('');
     return true;
   }
@@ -208,11 +235,13 @@
 
   function render() {
     $('from').value = cfg.from; $('to').value = cfg.to;
+    $('timeFrom').value = cfg.timeFrom; $('timeTo').value = cfg.timeTo;
     $('minSec').value = cfg.minSec; $('maxSec').value = cfg.maxSec;
     $('auto').checked = cfg.autoBook; $('dry').checked = cfg.dryRun;
     $('scopeInfo').textContent = cfg.scopeSel ? 'seçili' : 'tüm sayfa';
     $('clrScope').hidden = !cfg.scopeSel;
-    $('btnInfo').textContent = cfg.searchSel ? (cfg.searchLabel ? `seçili ("${cfg.searchLabel.slice(0, 18)}")` : 'seçili') : 'otomatik ("Randevu Ara")';
+    const btnTag = cfg.searchCardText || cfg.searchLabel;
+    $('btnInfo').textContent = cfg.searchSel ? (btnTag ? `seçili ("${btnTag.slice(0, 22)}")` : 'seçili') : 'otomatik ("Randevu Ara")';
     $('clrBtn').hidden = !cfg.searchSel;
     $('ntfy').value = cfg.ntfyTopic;
     $('testNtfy').disabled = !cfg.ntfyTopic;
@@ -317,6 +346,19 @@
     return parts.join(' > ');
   }
 
+  // Seçilen butonun bulunduğu favori kartının metin imzasını bulur (sıra değişse de aynı kartı bulmak için).
+  function cardTextOf(btn) {
+    let node = btn && btn.parentElement;
+    const btnLbl = labelOf(btn).toLocaleLowerCase('tr');
+    for (let i = 0; node && i < 6 && node !== document.body; i++, node = node.parentElement) {
+      const sameBtns = btnLbl ? [...node.querySelectorAll(CLICKABLE)].filter((b) => isVisible(b) && labelOf(b).toLocaleLowerCase('tr') === btnLbl).length : 1;
+      if (sameBtns > 1) break;
+      const sig = extractCardSignature(node.innerText || '');
+      if (sig.length >= 6) return sig;
+    }
+    return '';
+  }
+
   function pick(what, preferClickable = false) {
     if (cancelActivePick) cancelActivePick();
     const wasCollapsed = $('bd').hidden;
@@ -337,7 +379,7 @@
       const cancel = () => finish(null);
       const over = (e) => { if (e.target === host) return; if (last) last.style.outline = ''; last = targetOf(e.target); last.style.outline = '2px dashed #08f'; };
       const block = (e) => { if (e.target !== host) { e.preventDefault(); e.stopPropagation(); } };
-      const click = (e) => { if (e.target === host) return; block(e); const picked = targetOf(e.target) || last; finish(picked ? { sel: cssPath(picked), label: labelOf(picked) } : null); };
+      const click = (e) => { if (e.target === host) return; block(e); const picked = targetOf(e.target) || last; finish(picked ? { sel: cssPath(picked), label: labelOf(picked), cardText: preferClickable ? cardTextOf(picked) : '' } : null); };
       const key = (e) => { if (e.key === 'Escape') cancel(); };
       const cleanup = () => {
         if (last) last.style.outline = '';
@@ -369,11 +411,25 @@
   }
 
   function findSearchButton() {
-    if (cfg.searchSel) {
-      const el = safeQuery(cfg.searchSel);
-      if (!el || !isVisible(el)) return null;
-      if (cfg.searchLabel && labelOf(el).toLocaleLowerCase('tr') !== cfg.searchLabel.toLocaleLowerCase('tr')) return null;
-      return el;
+    if (cfg.searchSel || cfg.searchCardText) {
+      if (cfg.searchCardText) {
+        const wantCard = cfg.searchCardText.toLocaleLowerCase('tr');
+        const wantLbl = cfg.searchLabel ? cfg.searchLabel.toLocaleLowerCase('tr') : '';
+        const byCard = [...document.querySelectorAll(CLICKABLE)].find((b) => {
+          if (!isVisible(b) || b.closest('header,nav,.ant-layout-header')) return false;
+          if (wantLbl && labelOf(b).toLocaleLowerCase('tr') !== wantLbl) return false;
+          const sig = cardTextOf(b).toLocaleLowerCase('tr');
+          return sig && (sig === wantCard || sig.includes(wantCard) || wantCard.includes(sig));
+        });
+        if (byCard) return byCard;
+      }
+      if (cfg.searchSel) {
+        const el = safeQuery(cfg.searchSel);
+        if (!el || !isVisible(el)) return null;
+        if (cfg.searchLabel && labelOf(el).toLocaleLowerCase('tr') !== cfg.searchLabel.toLocaleLowerCase('tr')) return null;
+        return el;
+      }
+      return null;
     }
     return [...document.querySelectorAll(CLICKABLE)].find((b) => {
       if (!isVisible(b) || b.closest('header,nav,.ant-layout-header')) return false;
@@ -381,9 +437,25 @@
     }) || null;
   }
 
-  // DOM bir süre sakinleşene kadar bekler (sonuçlar yüklensin diye)
+  // DOM bir süre sakinleşene kadar bekler (sonuçlar yüklensin diye). APK'da yerel zamanlayıcı kullanır.
   function settle(quietMs = 1500, maxMs = 12000) {
     if (!document.body) return sleep(quietMs);
+    if (window.__nativeDelay) {
+      return (async () => {
+        let lastMut = Date.now();
+        const obs = new MutationObserver(() => { lastMut = Date.now(); });
+        obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+        const end = Date.now() + maxMs;
+        try {
+          while (Date.now() < end) {
+            await sleep(400);
+            if (Date.now() - lastMut >= quietMs) break;
+          }
+        } finally {
+          obs.disconnect();
+        }
+      })();
+    }
     return new Promise((resolve) => {
       let t;
       const obs = new MutationObserver(() => { clearTimeout(t); t = setTimeout(done, quietMs); });
@@ -611,6 +683,7 @@
         await returnToSearchScreen();
         backoff = 1;
         log('Uygun randevu bulunamadı; önceki ekrana dönüldü.');
+        setStatus(`son kontrol ${new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })} · randevu yok`);
         return schedule();
       }
       const scope = getScope();
@@ -619,13 +692,15 @@
         await returnToSearchScreen();
         backoff = 1;
         log('Kriterlere uygun randevu bulunamadı; önceki ekrana dönüldü.');
+        setStatus(`son kontrol ${new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })} · randevu yok`);
         return schedule();
       }
       const slots = extractSlots(scopeText);
-      const matches = filterSlots(slots, cfg.from || todayISO(), cfg.to);
+      const matches = filterSlots(slots, cfg.from || todayISO(), cfg.to, cfg.timeFrom, cfg.timeTo);
       backoff = 1;
       if (!matches.length) {
         log(slots.length ? `Aralıkta yok (en yakın görülen: ${fmt(slots[0])}).` : 'Sayfada hiç tarih görünmedi (randevu yok ya da alan yanlış).');
+        setStatus(`son kontrol ${new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}${slots.length ? ' · ' + fmt(slots[0]) : ' · yok'}`);
         await returnToSearchScreen();
         return schedule();
       }
@@ -644,6 +719,7 @@
 
   const readCfg = () => {
     cfg.from = $('from').value; cfg.to = $('to').value;
+    cfg.timeFrom = $('timeFrom').value; cfg.timeTo = $('timeTo').value;
     cfg.minSec = Math.max(30, +$('minSec').value || DEFAULTS.minSec);
     cfg.maxSec = Math.max(cfg.minSec + 10, +$('maxSec').value || DEFAULTS.maxSec);
     cfg.autoBook = $('auto').checked; cfg.dryRun = $('dry').checked;
@@ -657,7 +733,7 @@
     save(); render();
     return true;
   };
-  ['from', 'to', 'minSec', 'maxSec', 'auto', 'dry', 'ntfy'].forEach((id) => $(id).addEventListener('change', readCfg));
+  ['from', 'to', 'timeFrom', 'timeTo', 'minSec', 'maxSec', 'auto', 'dry', 'ntfy'].forEach((id) => $(id).addEventListener('change', readCfg));
   $('ntfy').addEventListener('input', () => { $('testNtfy').disabled = !parseNtfyTopic($('ntfy').value); });
   $('testNtfy').addEventListener('click', async () => {
     if (!readCfg() || !cfg.ntfyTopic) return;
@@ -676,8 +752,8 @@
   $('d7').addEventListener('click', () => setDays(7));
   $('pickScope').addEventListener('click', async () => { const r = await pick('Sonuç alanı'); if (r && r.sel) { cfg.scopeSel = r.sel; save(); render(); log('Sonuç alanı kaydedildi.'); } });
   $('clrScope').addEventListener('click', () => { cfg.scopeSel = ''; save(); render(); log('Sonuç alanı sıfırlandı (tüm sayfa).'); });
-  $('pickBtn').addEventListener('click', async () => { const r = await pick('Ara butonu', true); if (r && r.sel) { cfg.searchSel = r.sel; cfg.searchLabel = r.label || ''; save(); render(); log('Ara butonu kaydedildi.'); } });
-  $('clrBtn').addEventListener('click', () => { cfg.searchSel = ''; cfg.searchLabel = ''; save(); render(); log('Ara butonu sıfırlandı (otomatik).'); });
+  $('pickBtn').addEventListener('click', async () => { const r = await pick('Ara butonu', true); if (r && r.sel) { cfg.searchSel = r.sel; cfg.searchLabel = r.label || ''; cfg.searchCardText = r.cardText || ''; save(); render(); log('Ara butonu kaydedildi.'); } });
+  $('clrBtn').addEventListener('click', () => { cfg.searchSel = ''; cfg.searchLabel = ''; cfg.searchCardText = ''; save(); render(); log('Ara butonu sıfırlandı (otomatik).'); });
   $('cancel').addEventListener('click', () => { cancelBook = true; });
   $('tg').addEventListener('click', (e) => { e.stopPropagation(); setCollapsed(!$('bd').hidden); });
   $('hd').addEventListener('click', () => { if ($('bd').hidden) setCollapsed(false); });

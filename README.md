@@ -4,7 +4,7 @@ MHRS'de sürekli gittiğin doktor/klinik için belirlediğin tarih aralığında
 
 > **Uyarı:** Bu proje yalnızca **test ve kişisel takip amaçlıdır**. MHRS'nin kendi alarm sistemi ileri bir tarihte randevu göründüğünde kurulamadığı için, sürekli gittiğiniz kendi doktorunuzda yakın tarihte iptal/boşluk açılırsa haberdar olabilmeniz amacıyla hazırlanmıştır. Toplu veya kötüye kullanıma yönelik değildir; kullanım sorumluluğu kullanıcıya aittir.
 >
-> **Durum: 0.2.4 — gerçek MHRS üzerinde test ediliyor.** Önce "Deneme modu" ile dene.
+> **Durum: 0.2.5 — gerçek MHRS üzerinde test ediliyor.** Önce "Deneme modu" ile dene.
 
 ## Kurulum (Adım Adım Tampermonkey)
 
@@ -35,7 +35,7 @@ Firefox veya Tampermonkey kurmadan doğrudan Android uygulaması olarak kullanab
 ## Önerilen Ayarlar ve Kullanım
 
 1. `mhrs.gov.tr`'ye kendin giriş yap. **En sorunsuz yöntem:** Takip etmek istediğin doktoru/kliniği MHRS'de **Favoriler**'e ekle, **Favoriler** ekranını aç ve paneldeki **"Ara butonu seç"** ile takip etmek istediğin kartın mavi **"Randevu Al"** butonunu işaretle. (Yalnızca doktor favorisinde açılan **"Hekimler"** seçim penceresini ve randevu bulunamadığında açılan *"bulunamamıştır / RND4023"* penceresini script kendisi geçer/kapatır ve geri okuna basarak Favoriler ekranına döner. Normal "Randevu Ara" formunda da çalışabilir, ancak geri dönüldüğünde MHRS filtreleri sıfırlarsa sonraki kontrollerde tekrar arama yapamaz; bu yüzden **Favoriler** önerilir.)
-2. **Başlangıç / Bitiş tarihi:** Randevu aradığın aralığı seç (**Yarına kadar**, **3 gün**, **5 gün**, **7 gün** kısayolları var).
+2. **Başlangıç / Bitiş tarihi ve saat aralığı:** Randevu aradığın tarih aralığını (**Yarına kadar**, **3 gün**, **5 gün**, **7 gün** kısayolları var) ve istersen saat aralığını seç.
 3. **Kontrol aralığı (sn):** Alt sınır `30` sn'dir. Hesap kısıtlaması yaşamamak için varsayılan **45 – 120 sn** aralığında bırakman önerilir.
 4. **Sonuç alanı seç / Ara butonu seç:** Gerekirse tıklayıp sayfadaki ilgili alanı/butonu işaretle. Yanlış seçersen yanındaki `×` butonuyla varsayılana döndürebilirsin.
 5. **Otomatik al & Deneme modu:**

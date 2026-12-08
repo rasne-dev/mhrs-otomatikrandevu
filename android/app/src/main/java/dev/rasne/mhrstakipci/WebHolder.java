@@ -153,6 +153,9 @@ public final class WebHolder {
                 + "var _cbId = 1; window.__gmCbs = {};"
                 + "window.__gmDone = function(id, status){ var cb = window.__gmCbs[id]; delete window.__gmCbs[id]; if(!cb) return; if(status > 0){ if(cb.onload) cb.onload({ status: status }); } else { if(cb.onerror) cb.onerror(); } };"
                 + "window.GM_xmlhttpRequest = function(o){ var id = _cbId++; window.__gmCbs[id] = o; window.AndroidBridge.httpPost(id, o.url || '', o.data || '', JSON.stringify(o.headers || {})); };"
+                + "var _dId = 1; window.__dCbs = {};"
+                + "window.__dDone = function(id){ var fn = window.__dCbs[id]; delete window.__dCbs[id]; if(fn) fn(); };"
+                + "window.__nativeDelay = function(ms){ return new Promise(function(r){ var id = _dId++; window.__dCbs[id] = r; window.AndroidBridge.delay(id, Math.max(50, Math.min(ms|0, 60000))); }); };"
                 + "})();\n";
 
         view.evaluateJavascript(shim + script, null);
@@ -214,6 +217,16 @@ public final class WebHolder {
                 } catch (Exception ignored) {
                 }
             });
+        }
+
+        @JavascriptInterface
+        public void delay(int id, long ms) {
+            long safeMs = Math.max(50L, Math.min(ms, 60000L));
+            mainHandler.postDelayed(() -> {
+                if (webView != null) {
+                    webView.evaluateJavascript("window.__dDone && window.__dDone(" + id + ");", null);
+                }
+            }, safeMs);
         }
 
         @JavascriptInterface
