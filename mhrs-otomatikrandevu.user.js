@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.1.2
+// @version      0.1.3
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -70,8 +70,13 @@
     return /^[A-Za-z0-9_-]{1,64}$/.test(cleaned) ? cleaned : '';
   }
 
+  // MHRS "randevu bulunamamıştır / RND4023" uyarı metnini tanır (Alternatif Hastaneler tarihi yanlış alarm vermesin diye).
+  function isNoResultText(text) {
+    return /uygun\s+(randevu|sonuç)\s+bulunam(amıştır|adı)|\bRND4023\b/i.test(text || '');
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic };
+    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText };
     return;
   }
 
@@ -281,17 +286,18 @@
     return parts.join(' > ');
   }
 
-  function pick(what) {
+  function pick(what, preferClickable = false) {
     if (cancelActivePick) cancelActivePick();
     return new Promise((resolve) => {
       let last = null;
+      const targetOf = (el) => (preferClickable && el && el.closest ? el.closest(CLICKABLE) || el : el);
       const finish = (val) => {
         cleanup();
         if (cancelActivePick === cancel) cancelActivePick = null;
         resolve(val);
       };
       const cancel = () => finish('');
-      const over = (e) => { if (e.target === host) return; if (last) last.style.outline = ''; last = e.target; last.style.outline = '2px dashed #08f'; };
+      const over = (e) => { if (e.target === host) return; if (last) last.style.outline = ''; last = targetOf(e.target); last.style.outline = '2px dashed #08f'; };
       const block = (e) => { if (e.target !== host) { e.preventDefault(); e.stopPropagation(); } };
       const click = (e) => { if (e.target === host) return; block(e); finish(last ? cssPath(last) : ''); };
       const key = (e) => { if (e.key === 'Escape') cancel(); };
@@ -379,13 +385,47 @@
     return best;
   }
 
+  const DIALOG_SEL = '[role="dialog"],[aria-modal="true"],.ant-modal,.ant-modal-wrap,.modal,mat-dialog-container,.cdk-overlay-container';
+
   function findDialogConfirm() {
-    for (const d of document.querySelectorAll('[role="dialog"],[aria-modal="true"],.modal,mat-dialog-container,.cdk-overlay-container')) {
+    for (const d of document.querySelectorAll(DIALOG_SEL)) {
+      if (!isVisible(d)) continue;
       for (const b of d.querySelectorAll(CLICKABLE)) {
         if (isVisible(b) && /^(randevuyu\s*(onayla|al)|onayla|randevu\s*al|evet)$/i.test(labelOf(b))) return b;
       }
     }
     return null;
+  }
+
+  // MHRS'de randevu bulunamayınca açılan "Bilgi / RND4023" penceresini bulur ve "Tamam" butonunu döndürür.
+  function findNoResultModal() {
+    for (const d of document.querySelectorAll(DIALOG_SEL)) {
+      if (!isVisible(d)) continue;
+      if (!isNoResultText(d.innerText || '')) continue;
+      const okBtn = [...d.querySelectorAll(CLICKABLE)].find((b) => isVisible(b) && /^(tamam|kapat|ok)$/i.test(labelOf(b))) || null;
+      return { dialog: d, okBtn };
+    }
+    return null;
+  }
+
+  // Sonuç ekranından Favoriler / arama ekranına dönmek için MHRS geri okunu bulur.
+  function findBackButton() {
+    const direct = document.querySelector('.ant-page-header-back-button, button[aria-label*="geri" i], button[aria-label*="back" i], [class*="back-btn" i], [class*="backButton" i]');
+    if (direct && isVisible(direct)) return direct;
+    const arrow = document.querySelector('.anticon-arrow-left, [data-icon="arrow-left"]');
+    if (arrow) {
+      const target = arrow.closest(CLICKABLE) || arrow.parentElement || arrow;
+      if (isVisible(target)) return target;
+    }
+    return [...document.querySelectorAll(CLICKABLE)].find((b) => isVisible(b) && /^(geri|←|‹)$/i.test(labelOf(b))) || null;
+  }
+
+  async function returnToSearchScreen() {
+    if (findSearchButton()) return;
+    const backBtn = findBackButton();
+    if (backBtn) backBtn.click();
+    else window.history.back();
+    await settle(800, 5000);
   }
 
   /* ================= Döngü ================= */
@@ -450,10 +490,17 @@
     try {
       let b = detectBlock();
       if (b) return halt(b);
+      const staleModal = findNoResultModal();
+      if (staleModal && staleModal.okBtn) {
+        staleModal.okBtn.click();
+        await settle(500, 3000);
+      }
+      if (!findSearchButton()) await returnToSearchScreen();
+      if (!cfg.running) return;
       const btn = findSearchButton();
       if (!btn) {
         backoff = Math.min(backoff * 2, 8);
-        log('Ara butonu bulunamadı. Arama formunun açık olduğu sayfada ol ya da "Ara butonu seç" kullan.');
+        log('Ara butonu bulunamadı. Favoriler/arama ekranında ol ya da "Ara butonu seç" kullan.');
         return schedule();
       }
       btn.click();
@@ -461,12 +508,31 @@
       if (!cfg.running) return;
       b = detectBlock();
       if (b) return halt(b);
+      const noResModal = findNoResultModal();
+      if (noResModal) {
+        if (noResModal.okBtn) {
+          noResModal.okBtn.click();
+          await settle(600, 4000);
+        }
+        await returnToSearchScreen();
+        backoff = 1;
+        log('Randevu bulunamadı (RND4023/boş); önceki ekrana dönüldü.');
+        return schedule();
+      }
       const scope = getScope();
-      const slots = extractSlots(scope.innerText || '');
+      const scopeText = scope.innerText || '';
+      if (isNoResultText(scopeText)) {
+        await returnToSearchScreen();
+        backoff = 1;
+        log('Kriterlere uygun randevu bulunamadı; önceki ekrana dönüldü.');
+        return schedule();
+      }
+      const slots = extractSlots(scopeText);
       const matches = filterSlots(slots, cfg.from || todayISO(), cfg.to);
       backoff = 1;
       if (!matches.length) {
         log(slots.length ? `Aralıkta yok (en yakın görülen: ${fmt(slots[0])}).` : 'Sayfada hiç tarih görünmedi (randevu yok ya da alan yanlış).');
+        await returnToSearchScreen();
         return schedule();
       }
       await onMatch(scope, matches);
@@ -510,7 +576,7 @@
   $('d7').addEventListener('click', () => { $('from').value = todayISO(); $('to').value = todayISO(7); readCfg(); });
   $('pickScope').addEventListener('click', async () => { const s = await pick('Sonuç alanı'); if (s) { cfg.scopeSel = s; save(); render(); log('Sonuç alanı kaydedildi.'); } });
   $('clrScope').addEventListener('click', () => { cfg.scopeSel = ''; save(); render(); log('Sonuç alanı sıfırlandı (tüm sayfa).'); });
-  $('pickBtn').addEventListener('click', async () => { const s = await pick('Ara butonu'); if (s) { cfg.searchSel = s; save(); render(); log('Ara butonu kaydedildi.'); } });
+  $('pickBtn').addEventListener('click', async () => { const s = await pick('Ara butonu', true); if (s) { cfg.searchSel = s; save(); render(); log('Ara butonu kaydedildi.'); } });
   $('clrBtn').addEventListener('click', () => { cfg.searchSel = ''; save(); render(); log('Ara butonu sıfırlandı (otomatik).'); });
   $('cancel').addEventListener('click', () => { cancelBook = true; });
   $('tg').addEventListener('click', () => {
@@ -539,6 +605,6 @@
   }, 1000);
 
   render();
-  log('Hazır. Doktor/klinik aramasını kendin yap, sonra Başlat.');
+  log('Hazır. En sorunsuz yöntem: Favoriler ekranında "Ara butonu seç" ile ilgili "Randevu Al" butonunu seç, sonra Başlat.');
   if (cfg.running) { log('Sayfa yenilendi, takip devam ediyor.'); schedule(true); }
 })();
