@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.2.3
+// @version      0.2.4
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -505,6 +505,12 @@
     if (!cfg.running) return;
     const delay = Math.min(first ? 4000 : randInt(cfg.minSec, cfg.maxSec) * 1000 * backoff, 15 * 60 * 1000);
     nextAt = Date.now() + delay;
+    if (window.AndroidBridge && window.AndroidBridge.scheduleNext) {
+      try {
+        window.AndroidBridge.scheduleNext(delay);
+        return;
+      } catch (e) { /* JS zamanlayıcıya düş */ }
+    }
     timer = setTimeout(cycle, delay);
   }
 
@@ -697,6 +703,7 @@
   }, 1000);
 
   window.__mhrsStop = () => { if (cfg.running) { stop('bildirimden durduruldu'); log('Bildirimden durduruldu.'); } };
+  window.__mhrsTick = () => { if (cfg.running && !busy) cycle(); };
   $('ver').textContent = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? 'v' + GM_info.script.version : '';
   render();
   log('Hazır. En sorunsuz yöntem: Favoriler ekranında "Ara butonu seç" ile ilgili "Randevu Al" butonunu seç, sonra Başlat.');

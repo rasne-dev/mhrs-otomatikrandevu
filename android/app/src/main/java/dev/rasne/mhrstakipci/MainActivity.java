@@ -6,6 +6,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -64,12 +65,12 @@ public class MainActivity extends Activity {
             return insets;
         });
 
-        Button backBtn = makeBarBtn("←");
+        Button backBtn = makeBarBtn("←", "Önceki sayfa");
         backBtn.setOnClickListener(v -> {
             if (webView != null && webView.canGoBack()) webView.goBack();
         });
 
-        Button reloadBtn = makeBarBtn("↻");
+        Button reloadBtn = makeBarBtn("↻", "Sayfayı yenile");
         reloadBtn.setOnClickListener(v -> {
             if (webView != null) webView.reload();
         });
@@ -82,7 +83,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         title.setLayoutParams(titleLp);
 
-        batteryBtn = makeBarBtn("Pil İzni");
+        batteryBtn = makeBarBtn("Pil İzni", "Arka plan pil iznini aç");
         batteryBtn.setOnClickListener(v -> openBatteryExemption());
 
         bar.addView(backBtn);
@@ -101,12 +102,16 @@ public class MainActivity extends Activity {
         root.requestApplyInsets();
     }
 
-    private Button makeBarBtn(String label) {
+    private Button makeBarBtn(String label, String contentDesc) {
         Button b = new Button(this);
         b.setText(label);
+        b.setContentDescription(contentDesc);
         b.setTextColor(Color.WHITE);
         b.setAllCaps(false);
-        b.setBackgroundColor(Color.parseColor("#115E59"));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#115E59"));
+        bg.setCornerRadius(dp(6));
+        b.setBackground(bg);
         b.setMinWidth(dp(40));
         b.setMinimumWidth(dp(40));
         b.setMinHeight(dp(34));
@@ -143,14 +148,25 @@ public class MainActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
-        // Takip aktifse WebView'i duraklatmadan sadece ekrandan ayır; arka planda çalışmaya devam etsin.
+        // Takip aktifse WebView'i bağlı ve uyanık tut; yalnızca takip kapalıysa duraklat.
+        if (!WebHolder.isTrackingActive()) {
+            if (webView != null && webView.getParent() == webContainer) {
+                webContainer.removeView(webView);
+            }
+            WebHolder.clearActivityContext(getApplicationContext());
+            if (webView != null) {
+                webView.onPause();
+            }
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
         if (webView != null && webView.getParent() == webContainer) {
             webContainer.removeView(webView);
         }
         WebHolder.clearActivityContext(getApplicationContext());
-        if (webView != null && !WebHolder.isTrackingActive()) {
-            webView.onPause();
-        }
+        super.onDestroy();
     }
 
     private void attachWebView() {

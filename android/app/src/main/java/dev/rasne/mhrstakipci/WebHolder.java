@@ -32,10 +32,13 @@ public final class WebHolder {
     private static final String MHRS_URL = "https://mhrs.gov.tr/vatandas/#/";
     private static WebView webView;
     private static MutableContextWrapper webCtx;
-    private static boolean trackingActive = false;
+    private static volatile boolean trackingActive = false;
     private static String cachedScript = null;
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
     private static final ExecutorService netExec = Executors.newSingleThreadExecutor();
+    private static Runnable pendingTick = null;
+    private static long lastNotifUpdateMs = 0L;
+    private static String lastNotifText = "";
 
     private WebHolder() {}
 
@@ -46,10 +49,18 @@ public final class WebHolder {
     public static void stopFromNative() {
         trackingActive = false;
         mainHandler.post(() -> {
+            cancelNativeTick();
             if (webView != null) {
                 webView.evaluateJavascript("window.__mhrsStop && window.__mhrsStop();", null);
             }
         });
+    }
+
+    private static void cancelNativeTick() {
+        if (pendingTick != null) {
+            mainHandler.removeCallbacks(pendingTick);
+            pendingTick = null;
+        }
     }
 
     public static void setActivityContext(Context activityCtx) {
@@ -72,7 +83,17 @@ public final class WebHolder {
             return webView;
         }
         webCtx = new MutableContextWrapper(ctx);
-        webView = new WebView(webCtx);
+        // Takip aktifken Chromium'un arka planda JS zamanlayıcılarını/DOM gözlemcisini dondurmasını engelle.
+        webView = new WebView(webCtx) {
+            @Override
+            protected void onWindowVisibilityChanged(int visibility) {
+                if (trackingActive && visibility != View.VISIBLE) {
+                    super.onWindowVisibilityChanged(View.VISIBLE);
+                    return;
+                }
+                super.onWindowVisibilityChanged(visibility);
+            }
+        };
         webView.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
         webView.setFocusable(true);
         webView.setFocusableInTouchMode(true);
@@ -126,7 +147,7 @@ public final class WebHolder {
         String shim = "(function(){"
                 + "if(window.__mhrsApkShim) return;"
                 + "window.__mhrsApkShim = true;"
-                + "window.GM_info = { script: { version: '" + ver + "' } };"
+                + "window.GM_info = { script: { version: " + JSONObject.quote(ver) + " } };"
                 + "window.GM_getValue = function(k, d){ return window.AndroidBridge.getValue(String(k), d === undefined ? '' : String(d)); };"
                 + "window.GM_setValue = function(k, v){ window.AndroidBridge.setValue(String(k), String(v)); };"
                 + "var _cbId = 1; window.__gmCbs = {};"
@@ -176,28 +197,53 @@ public final class WebHolder {
         public void setTracking(boolean running) {
             trackingActive = running;
             mainHandler.post(() -> {
-                Intent i = new Intent(appCtx, TrackerService.class);
-                if (running) {
-                    i.setAction(TrackerService.ACTION_START);
-                    i.putExtra(TrackerService.EXTRA_TEXT, "Takip çalışıyor…");
-                    appCtx.startForegroundService(i);
-                } else {
-                    i.setAction(TrackerService.ACTION_STOP);
-                    appCtx.startService(i);
+                if (!running) {
+                    cancelNativeTick();
+                    lastNotifText = "";
                 }
+                Intent i = new Intent(appCtx, TrackerService.class);
+                try {
+                    if (running) {
+                        i.setAction(TrackerService.ACTION_START);
+                        i.putExtra(TrackerService.EXTRA_TEXT, "Takip çalışıyor…");
+                        appCtx.startForegroundService(i);
+                    } else {
+                        i.setAction(TrackerService.ACTION_STOP);
+                        appCtx.startService(i);
+                    }
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void scheduleNext(long delayMs) {
+            long safeDelay = Math.max(1000L, Math.min(delayMs, 15L * 60L * 1000L));
+            mainHandler.post(() -> {
+                cancelNativeTick();
+                if (!trackingActive) return;
+                pendingTick = () -> {
+                    pendingTick = null;
+                    if (!trackingActive || webView == null) return;
+                    webView.onResume();
+                    webView.resumeTimers();
+                    webView.evaluateJavascript("window.__mhrsTick && window.__mhrsTick();", null);
+                };
+                mainHandler.postDelayed(pendingTick, safeDelay);
             });
         }
 
         @JavascriptInterface
         public void onStatus(boolean running, String text) {
             trackingActive = running;
-            if (!running) return;
-            mainHandler.post(() -> {
-                Intent i = new Intent(appCtx, TrackerService.class);
-                i.setAction(TrackerService.ACTION_UPDATE);
-                i.putExtra(TrackerService.EXTRA_TEXT, text);
-                appCtx.startForegroundService(i);
-            });
+            if (!running || text == null) return;
+            long now = System.currentTimeMillis();
+            boolean urgent = text.contains("kontrol") || text.contains("otomatik");
+            if (!urgent && text.equals(lastNotifText)) return;
+            if (!urgent && (now - lastNotifUpdateMs) < 5000L) return;
+            lastNotifUpdateMs = now;
+            lastNotifText = text;
+            mainHandler.post(() -> TrackerService.updateStatus(appCtx, text));
         }
 
         @JavascriptInterface

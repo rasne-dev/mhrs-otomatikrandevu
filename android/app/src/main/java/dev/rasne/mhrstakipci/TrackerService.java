@@ -62,7 +62,7 @@ public class TrackerService extends Service {
         PendingIntent pi = PendingIntent.getActivity(
                 ctx, 1, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        Notification.Builder b = new Notification.Builder(ctx, highPriority ? CH_ALERT : CH_STATUS)
+        Notification.Builder b = new Notification.Builder(ctx, CH_ALERT)
                 .setSmallIcon(R.drawable.ic_launcher)
                 .setContentTitle(title)
                 .setContentText(body)
@@ -71,6 +71,13 @@ public class TrackerService extends Service {
                 .setContentIntent(pi);
 
         nm.notify(NOTIF_ALERT_ID, b.build());
+    }
+
+    public static void updateStatus(Context ctx, String text) {
+        if (!WebHolder.isTrackingActive()) return;
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        nm.notify(NOTIF_STATUS_ID, buildStatusNotification(ctx, text));
     }
 
     @Override
@@ -95,15 +102,20 @@ public class TrackerService extends Service {
             return START_NOT_STICKY;
         }
 
-        Notification notif = buildStatusNotification(text);
+        Notification notif = buildStatusNotification(this, text);
         if (!inForeground) {
-            if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(NOTIF_STATUS_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
-            } else {
-                startForeground(NOTIF_STATUS_ID, notif);
+            try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    startForeground(NOTIF_STATUS_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                } else {
+                    startForeground(NOTIF_STATUS_ID, notif);
+                }
+                inForeground = true;
+                acquireWakeLock();
+            } catch (Exception e) {
+                stopSelf();
+                return START_NOT_STICKY;
             }
-            inForeground = true;
-            acquireWakeLock();
         } else {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) nm.notify(NOTIF_STATUS_ID, notif);
@@ -111,17 +123,17 @@ public class TrackerService extends Service {
         return START_STICKY;
     }
 
-    private Notification buildStatusNotification(String text) {
-        Intent openIntent = new Intent(this, MainActivity.class);
+    private static Notification buildStatusNotification(Context ctx, String text) {
+        Intent openIntent = new Intent(ctx, MainActivity.class);
         openIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent openPi = PendingIntent.getActivity(
-                this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                ctx, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        Intent stopIntent = new Intent(this, TrackerService.class).setAction(ACTION_STOP);
+        Intent stopIntent = new Intent(ctx, TrackerService.class).setAction(ACTION_STOP);
         PendingIntent stopPi = PendingIntent.getService(
-                this, 2, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                ctx, 2, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        return new Notification.Builder(this, CH_STATUS)
+        return new Notification.Builder(ctx, CH_STATUS)
                 .setSmallIcon(R.drawable.ic_launcher)
                 .setContentTitle("MHRS Takipçi aktif")
                 .setContentText(text)
