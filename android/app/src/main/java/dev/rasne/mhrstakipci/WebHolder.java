@@ -249,12 +249,7 @@ public final class WebHolder {
         @JavascriptInterface
         public void onStatus(boolean running, String text) {
             trackingActive = running;
-            if (!running || text == null) return;
-            long now = System.currentTimeMillis();
-            boolean urgent = text.contains("kontrol") || text.contains("otomatik");
-            if (!urgent && text.equals(lastNotifText)) return;
-            if (!urgent && (now - lastNotifUpdateMs) < 5000L) return;
-            lastNotifUpdateMs = now;
+            if (!running || text == null || text.equals(lastNotifText)) return;
             lastNotifText = text;
             mainHandler.post(() -> TrackerService.updateStatus(appCtx, text));
         }

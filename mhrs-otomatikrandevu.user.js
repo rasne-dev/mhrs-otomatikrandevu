@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.2.5
+// @version      0.2.6
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -196,12 +196,13 @@
     $('log').textContent = logLines.slice(-8).join('\n');
     $('log').scrollTop = 1e9;
   }
-  const setStatus = (t) => {
-    $('st').textContent = t; $('st').title = t; $('hd').title = 'MHRS Takipçi — ' + t;
+  const fmtHM = (ts) => new Date(ts).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+  const pushNativeStatus = (t) => {
     if (window.AndroidBridge && window.AndroidBridge.onStatus) {
       try { window.AndroidBridge.onStatus(!!cfg.running, t); } catch (e) { /* yoksay */ }
     }
   };
+  const setStatus = (t) => { $('st').textContent = t; $('st').title = t; $('hd').title = 'MHRS Takipçi — ' + t; };
   function setErr(msg) {
     $('err').textContent = msg || '';
     $('err').hidden = !msg;
@@ -572,11 +573,16 @@
 
   /* ================= Döngü ================= */
 
-  function schedule(first) {
+  function schedule(first, summary) {
     clearTimeout(timer);
     if (!cfg.running) return;
     const delay = Math.min(first ? 4000 : randInt(cfg.minSec, cfg.maxSec) * 1000 * backoff, 15 * 60 * 1000);
     nextAt = Date.now() + delay;
+    if (summary) {
+      pushNativeStatus(`${summary} · Sonraki ~${fmtHM(nextAt)}`);
+    } else if (first) {
+      pushNativeStatus(`Başladı · İlk kontrol ~${fmtHM(nextAt)}`);
+    }
     if (window.AndroidBridge && window.AndroidBridge.scheduleNext) {
       try {
         window.AndroidBridge.scheduleNext(delay);
@@ -662,12 +668,14 @@
           return schedule();
         }
         btn.click();
+        await waitFor(() => findDoctorModalItem() || findNoResultModal() || !findSearchButton(), 4500);
         await settle();
         if (!cfg.running) return;
         const docItem = findDoctorModalItem();
         if (docItem) {
           log('Hekimler penceresinde kart seçildi.');
           docItem.click();
+          await waitFor(() => findNoResultModal() || !findDoctorModalItem(), 4500);
           await settle();
           if (!cfg.running) return;
         }
@@ -683,8 +691,9 @@
         await returnToSearchScreen();
         backoff = 1;
         log('Uygun randevu bulunamadı; önceki ekrana dönüldü.');
-        setStatus(`son kontrol ${new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })} · randevu yok`);
-        return schedule();
+        const sum = `Son kontrol: ${fmtHM(Date.now())} · randevu yok`;
+        setStatus(sum);
+        return schedule(false, sum);
       }
       const scope = getScope();
       const scopeText = scope.innerText || '';
@@ -692,17 +701,19 @@
         await returnToSearchScreen();
         backoff = 1;
         log('Kriterlere uygun randevu bulunamadı; önceki ekrana dönüldü.');
-        setStatus(`son kontrol ${new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })} · randevu yok`);
-        return schedule();
+        const sum = `Son kontrol: ${fmtHM(Date.now())} · randevu yok`;
+        setStatus(sum);
+        return schedule(false, sum);
       }
       const slots = extractSlots(scopeText);
       const matches = filterSlots(slots, cfg.from || todayISO(), cfg.to, cfg.timeFrom, cfg.timeTo);
       backoff = 1;
       if (!matches.length) {
         log(slots.length ? `Aralıkta yok (en yakın görülen: ${fmt(slots[0])}).` : 'Sayfada hiç tarih görünmedi (randevu yok ya da alan yanlış).');
-        setStatus(`son kontrol ${new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}${slots.length ? ' · ' + fmt(slots[0]) : ' · yok'}`);
+        const sum = `Son kontrol: ${fmtHM(Date.now())} · ${slots.length ? fmt(slots[0]) : 'randevu yok'}`;
+        setStatus(sum);
         await returnToSearchScreen();
-        return schedule();
+        return schedule(false, sum);
       }
       await onMatch(scope, matches);
     } catch (e) {
