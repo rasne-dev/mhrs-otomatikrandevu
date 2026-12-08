@@ -3,9 +3,11 @@ package dev.rasne.mhrstakipci;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
+import android.content.MutableContextWrapper;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.JsResult;
@@ -29,6 +31,7 @@ import java.util.concurrent.Executors;
 public final class WebHolder {
     private static final String MHRS_URL = "https://mhrs.gov.tr/vatandas/#/";
     private static WebView webView;
+    private static MutableContextWrapper webCtx;
     private static boolean trackingActive = false;
     private static String cachedScript = null;
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -49,13 +52,30 @@ public final class WebHolder {
         });
     }
 
+    public static void setActivityContext(Context activityCtx) {
+        if (webCtx != null && activityCtx != null) {
+            webCtx.setBaseContext(activityCtx);
+        }
+    }
+
+    public static void clearActivityContext(Context appCtx) {
+        if (webCtx != null && appCtx != null) {
+            webCtx.setBaseContext(appCtx.getApplicationContext());
+        }
+    }
+
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     public static WebView getOrCreate(Context ctx) {
         Context appCtx = ctx.getApplicationContext();
         if (webView != null) {
+            setActivityContext(ctx);
             return webView;
         }
-        webView = new WebView(appCtx);
+        webCtx = new MutableContextWrapper(ctx);
+        webView = new WebView(webCtx);
+        webView.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
+        webView.setFocusable(true);
+        webView.setFocusableInTouchMode(true);
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);

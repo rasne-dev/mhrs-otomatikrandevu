@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.2.2
+// @version      0.2.3
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*

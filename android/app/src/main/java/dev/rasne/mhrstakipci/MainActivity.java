@@ -147,6 +147,7 @@ public class MainActivity extends Activity {
         if (webView != null && webView.getParent() == webContainer) {
             webContainer.removeView(webView);
         }
+        WebHolder.clearActivityContext(getApplicationContext());
         if (webView != null && !WebHolder.isTrackingActive()) {
             webView.onPause();
         }
