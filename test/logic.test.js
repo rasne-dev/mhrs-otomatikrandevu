@@ -1,6 +1,6 @@
 // Saf mantık testleri: node test/logic.test.js
 const assert = require('node:assert/strict');
-const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, extractCardSignature } = require('../mhrs-otomatikrandevu.user.js');
+const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, extractCardSignature, nextTargetIndex, targetDisplayName, msUntilWorkWindow } = require('../mhrs-otomatikrandevu.user.js');
 
 // tarih biçimleri
 assert.deepEqual(extractSlots('Randevu: 12.12.2026 09:30'), [{ iso: '2026-12-12', time: '09:30' }]);
@@ -42,10 +42,29 @@ assert.equal(parseNtfyTopic('https://baskasite.com/abc'), '');
 assert.equal(isNoResultText('Aradığınız kriterlerde özelliklerinize uygun randevu bulunamamıştır. "Alternatif Hastaneler" sekmesinden en erken 08.12.2026 09:00 tarihine randevu alabilirsiniz. (RND4023)'), true);
 assert.equal(isNoResultText('Aradığınız kriterlere uygun sonuç bulunamamıştır.'), true);
 assert.equal(isNoResultText('Dr. Örnek - 12.12.2026 09:30 Randevu Al'), false);
+// MHRS Alternatif Hastaneler / RND4003 tarihini yok sayma
+const rnd4003 = 'Bilgi\nAradığınız kriterlerde uygun randevu bulunmaktadır.\n"Alternatif Hastaneler" sekmesinden daha erken 08.12.2026 16:05 tarihine de randevu alabilirsiniz. (RND4003)\nEn Erken Tarih\n24.12.2026 Perşembe';
+assert.equal(isAltHospitalText(rnd4003), true);
+assert.equal(isNoResultText(rnd4003), false);
+assert.deepEqual(extractSlots(stripAltHospitalText(rnd4003)), [{ iso: '2026-12-24', time: '' }]);
 // saat aralığı filtresi (saat bilgisi olmayan slotlar korunur)
 const ts = extractSlots('10.12.2026 08:15 · 10.12.2026 09:30 · 10.12.2026 14:00 · 11.12.2026');
 assert.deepEqual(filterSlots(ts, '2026-12-10', '2026-12-11', '08:30', '12:00').map(fmt), ['10.12.2026 09:30', '11.12.2026']);
 assert.deepEqual(filterSlots(ts, '2026-12-10', '2026-12-10', '09:00', '').map(fmt), ['10.12.2026 09:30', '10.12.2026 14:00']);
 // favori kart imzası
 assert.equal(extractCardSignature('İSTANBUL(ANADOLU)\nİç Hastalıkları (Dahiliye)\n-\nRandevu Al\nSil'), 'İSTANBUL(ANADOLU) İç Hastalıkları (Dahiliye)');
+// çoklu favori sırayla kontrol yardımcıları
+assert.equal(nextTargetIndex(0, 2), 1);
+assert.equal(nextTargetIndex(1, 2), 0);
+assert.equal(nextTargetIndex(0, 0), 0);
+assert.equal(targetDisplayName({ cardText: 'İç Hastalıkları (Dahiliye)' }, 0), 'İç Hastalıkları (Dahiliye)');
+assert.equal(targetDisplayName({ cardText: 'İSTANBUL ANADOLU GÖZTEPE ŞEHİR HASTANESİ PSİKİYATRİ' }, 0).endsWith('…'), true);
+assert.equal(targetDisplayName({}, 1), 'Favori 2');
+// çalışma saati penceresi (gündüz + gece yarısını geçen 19:50–09:00)
+assert.equal(msUntilWorkWindow('', '', new Date(2026, 11, 8, 14, 0, 0)), 0);
+assert.equal(msUntilWorkWindow('19:50', '09:00', new Date(2026, 11, 8, 21, 0, 0)), 0);
+assert.equal(msUntilWorkWindow('19:50', '09:00', new Date(2026, 11, 8, 3, 30, 0)), 0);
+assert.equal(msUntilWorkWindow('19:50', '09:00', new Date(2026, 11, 8, 19, 0, 0)), 50 * 60 * 1000);
+assert.equal(msUntilWorkWindow('08:00', '18:00', new Date(2026, 11, 8, 10, 0, 0)), 0);
+assert.equal(msUntilWorkWindow('08:00', '18:00', new Date(2026, 11, 8, 7, 30, 0)), 30 * 60 * 1000);
 console.log('Tüm testler geçti');

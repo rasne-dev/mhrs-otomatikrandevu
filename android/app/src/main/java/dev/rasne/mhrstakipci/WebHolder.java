@@ -1,14 +1,17 @@
 package dev.rasne.mhrstakipci;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
 import android.content.MutableContextWrapper;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
 import android.webkit.CookieManager;
+import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.JsResult;
 import android.webkit.WebChromeClient;
@@ -21,6 +24,7 @@ import org.json.JSONObject;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -37,8 +41,8 @@ public final class WebHolder {
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
     private static final ExecutorService netExec = Executors.newSingleThreadExecutor();
     private static Runnable pendingTick = null;
-    private static long lastNotifUpdateMs = 0L;
     private static String lastNotifText = "";
+    private static WeakReference<MainActivity> hostActivityRef = new WeakReference<>(null);
 
     private WebHolder() {}
 
@@ -67,12 +71,16 @@ public final class WebHolder {
         if (webCtx != null && activityCtx != null) {
             webCtx.setBaseContext(activityCtx);
         }
+        if (activityCtx instanceof MainActivity) {
+            hostActivityRef = new WeakReference<>((MainActivity) activityCtx);
+        }
     }
 
     public static void clearActivityContext(Context appCtx) {
         if (webCtx != null && appCtx != null) {
             webCtx.setBaseContext(appCtx.getApplicationContext());
         }
+        hostActivityRef = new WeakReference<>(null);
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
@@ -101,6 +109,7 @@ public final class WebHolder {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
+        s.setGeolocationEnabled(true);
         s.setJavaScriptCanOpenWindowsAutomatically(true);
         s.setMediaPlaybackRequiresUserGesture(false);
         String ua = s.getUserAgentString();
@@ -118,6 +127,27 @@ public final class WebHolder {
             @Override
             public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
                 return super.onJsConfirm(view, url, message, result);
+            }
+
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                boolean isMhrs = origin != null && (origin.startsWith("https://mhrs.gov.tr") || origin.contains(".mhrs.gov.tr"));
+                if (!isMhrs) {
+                    callback.invoke(origin, false, false);
+                    return;
+                }
+                boolean granted = appCtx.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        || appCtx.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                if (granted) {
+                    callback.invoke(origin, true, false);
+                    return;
+                }
+                MainActivity act = hostActivityRef.get();
+                if (act != null && !act.isFinishing()) {
+                    act.requestLocationForWeb(origin, callback);
+                } else {
+                    callback.invoke(origin, false, false);
+                }
             }
         });
 

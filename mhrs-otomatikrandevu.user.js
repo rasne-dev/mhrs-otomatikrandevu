@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.2.6
+// @version      0.2.7
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -83,6 +83,16 @@
     return /uygun\s+(randevu|sonuç)\s+bulunam(amıştır|adı)|\bRND4023\b/i.test(text || '');
   }
 
+  // MHRS "Alternatif Hastaneler / RND4003" bilgi penceresini tanır ve içindeki alternatif tarih cümlesini temizler.
+  function isAltHospitalText(text) {
+    return /Alternatif\s+Hastaneler|\bRND4003\b/i.test(text || '');
+  }
+
+  function stripAltHospitalText(text) {
+    if (typeof text !== 'string') return '';
+    return text.replace(/"?Alternatif\s+Hastaneler"?[\s\S]*?(?:randevu\s+alabilirsiniz\.?|\(RND\d+\)|$)/gi, ' ');
+  }
+
   // Favori kartındaki doktor/klinik metnini buton etiketlerinden temizleyerek özetler.
   function extractCardSignature(rawText) {
     if (typeof rawText !== 'string') return '';
@@ -94,14 +104,43 @@
       .slice(0, 80);
   }
 
+  function nextTargetIndex(currentIdx, count) {
+    return count > 0 ? (currentIdx + 1) % count : 0;
+  }
+
+  function targetDisplayName(target, idx = 0) {
+    const raw = (target && (target.cardText || target.label)) || `Favori ${idx + 1}`;
+    return raw.length > 28 ? raw.slice(0, 27) + '…' : raw;
+  }
+
+  // Çalışma saati penceresi (gece yarısını geçen 19:50–09:00 gibi aralıkları destekler).
+  // Pencere içindeyse 0, dışındaysa başlangıca kalan ms döner.
+  function msUntilWorkWindow(workFrom, workTo, now = new Date()) {
+    if (!workFrom || !workTo || workFrom === workTo) return 0;
+    const toMin = (hm) => {
+      const m = /^(\d{2}):(\d{2})$/.exec(hm);
+      return m ? (+m[1] * 60 + +m[2]) : null;
+    };
+    const start = toMin(workFrom);
+    const end = toMin(workTo);
+    if (start === null || end === null) return 0;
+    const curMin = now.getHours() * 60 + now.getMinutes();
+    const curSec = now.getSeconds();
+    const inside = start < end ? (curMin >= start && curMin < end) : (curMin >= start || curMin < end);
+    if (inside) return 0;
+    let diffMin = start - curMin;
+    if (diffMin <= 0) diffMin += 24 * 60;
+    return Math.max(1000, diffMin * 60 * 1000 - curSec * 1000);
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, extractCardSignature };
+    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, extractCardSignature, nextTargetIndex, targetDisplayName, msUntilWorkWindow };
     return;
   }
 
   /* ================= Ayarlar & durum ================= */
 
-  const DEFAULTS = { from: '', to: '', timeFrom: '', timeTo: '', minSec: 45, maxSec: 120, autoBook: false, dryRun: true, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', ntfyTopic: '', running: false };
+  const DEFAULTS = { from: '', to: '', timeFrom: '', timeTo: '', workFrom: '', workTo: '', minSec: 45, maxSec: 120, autoBook: false, dryRun: true, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], ntfyTopic: '', running: false };
   function normalizeCfg(raw) {
     const c = Object.assign({}, DEFAULTS, raw && typeof raw === 'object' ? raw : {});
     c.minSec = Math.max(30, Number(c.minSec) || DEFAULTS.minSec);
@@ -113,10 +152,23 @@
     c.to = typeof c.to === 'string' ? c.to : '';
     c.timeFrom = typeof c.timeFrom === 'string' ? c.timeFrom : '';
     c.timeTo = typeof c.timeTo === 'string' ? c.timeTo : '';
+    c.workFrom = typeof c.workFrom === 'string' ? c.workFrom : '';
+    c.workTo = typeof c.workTo === 'string' ? c.workTo : '';
     c.scopeSel = typeof c.scopeSel === 'string' ? c.scopeSel : '';
     c.searchSel = typeof c.searchSel === 'string' ? c.searchSel : '';
     c.searchLabel = typeof c.searchLabel === 'string' ? c.searchLabel : '';
     c.searchCardText = typeof c.searchCardText === 'string' ? c.searchCardText : '';
+    const rawTargets = Array.isArray(c.targets) ? c.targets : [];
+    c.targets = rawTargets
+      .filter((t) => t && typeof t === 'object' && (t.sel || t.cardText))
+      .map((t) => ({
+        sel: typeof t.sel === 'string' ? t.sel : '',
+        label: typeof t.label === 'string' ? t.label : '',
+        cardText: typeof t.cardText === 'string' ? t.cardText : '',
+      }));
+    if (!c.targets.length && (c.searchSel || c.searchCardText)) {
+      c.targets.push({ sel: c.searchSel, label: c.searchLabel, cardText: c.searchCardText });
+    }
     c.ntfyTopic = typeof c.ntfyTopic === 'string' ? parseNtfyTopic(c.ntfyTopic) : '';
     return c;
   }
@@ -127,7 +179,7 @@
 
   if (document.getElementById('mhrs-takipci-host')) return;
 
-  let timer = null, tickTimer = null, nextAt = 0, backoff = 1, busy = false, cancelBook = false, origTitle = null, cancelActivePick = null;
+  let timer = null, tickTimer = null, nextAt = 0, backoff = 1, busy = false, cancelBook = false, origTitle = null, cancelActivePick = null, targetIdx = 0;
   const logLines = [];
   const sleep = (ms) => (window.__nativeDelay ? window.__nativeDelay(ms) : new Promise((r) => setTimeout(r, ms)));
   const isVisible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
@@ -165,6 +217,9 @@
       button:disabled{opacity:.55;cursor:not-allowed}
       button:focus-visible,input:focus-visible{outline:2px solid #08f;outline-offset:1px}
       .clr{padding:1px 6px;font-size:11px;line-height:1.2}
+      .tlist{display:grid;gap:3px;font-size:11px}
+      .titem{display:flex;gap:4px;align-items:center;background:#8881;padding:2px 5px;border-radius:4px}
+      .titem span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       #go{font-weight:600}
       #err{color:#c62828;font-size:11px;margin:0}
       @media (prefers-color-scheme:dark){#err{color:#ff8a80}}
@@ -177,9 +232,11 @@
         <div class="row"><label>Başlangıç <input type="date" id="from"></label><label>Bitiş <input type="date" id="to"></label></div>
         <div class="row"><button id="d1" type="button">Yarına kadar</button><button id="d3" type="button">3 gün</button><button id="d5" type="button">5 gün</button><button id="d7" type="button">7 gün</button></div>
         <div class="row"><label>Saat <input type="time" id="timeFrom"></label><label>– <input type="time" id="timeTo"></label></div>
+        <div class="row"><label>Çalışma <input type="time" id="workFrom"></label><label>– <input type="time" id="workTo"></label><button id="wNight" type="button">19:00–09:00</button><button id="clrWork" class="clr" type="button" aria-label="Çalışma saatini temizle" hidden>×</button></div>
         <div class="row"><label>Kontrol aralığı (sn) <input type="number" id="minSec" min="30"> – <input type="number" id="maxSec" min="40"></label></div>
         <div class="row"><button id="pickScope" type="button">Sonuç alanı seç</button><small id="scopeInfo"></small><button id="clrScope" class="clr" type="button" aria-label="Sonuç alanını sıfırla" hidden>×</button></div>
-        <div class="row"><button id="pickBtn" type="button">Ara butonu seç</button><small id="btnInfo"></small><button id="clrBtn" class="clr" type="button" aria-label="Ara butonunu sıfırla" hidden>×</button></div>
+        <div class="row"><button id="pickBtn" type="button">Ara butonu ekle</button><small id="btnInfo"></small><button id="clrBtn" class="clr" type="button" aria-label="Tüm ara butonlarını temizle" hidden>Temizle</button></div>
+        <div id="targets" class="tlist" hidden></div>
         <div class="row"><label class="grow">ntfy kanalı <input type="text" id="ntfy" placeholder="ör. mhrs-gizli-8x4k" autocomplete="off" spellcheck="false"></label><button id="testNtfy" type="button">Test</button></div>
         <label><input type="checkbox" id="auto"> Otomatik al</label>
         <label><input type="checkbox" id="dry"> Deneme modu (tıklama yapma)</label>
@@ -237,13 +294,42 @@
   function render() {
     $('from').value = cfg.from; $('to').value = cfg.to;
     $('timeFrom').value = cfg.timeFrom; $('timeTo').value = cfg.timeTo;
+    $('workFrom').value = cfg.workFrom; $('workTo').value = cfg.workTo;
+    $('clrWork').hidden = !(cfg.workFrom || cfg.workTo);
     $('minSec').value = cfg.minSec; $('maxSec').value = cfg.maxSec;
     $('auto').checked = cfg.autoBook; $('dry').checked = cfg.dryRun;
     $('scopeInfo').textContent = cfg.scopeSel ? 'seçili' : 'tüm sayfa';
     $('clrScope').hidden = !cfg.scopeSel;
-    const btnTag = cfg.searchCardText || cfg.searchLabel;
-    $('btnInfo').textContent = cfg.searchSel ? (btnTag ? `seçili ("${btnTag.slice(0, 22)}")` : 'seçili') : 'otomatik ("Randevu Ara")';
-    $('clrBtn').hidden = !cfg.searchSel;
+    $('btnInfo').textContent = cfg.targets.length ? `${cfg.targets.length} favori seçili` : 'otomatik ("Randevu Ara")';
+    $('clrBtn').hidden = !cfg.targets.length;
+    const tBox = $('targets');
+    tBox.hidden = !cfg.targets.length;
+    tBox.textContent = '';
+    cfg.targets.forEach((t, i) => {
+      const row = document.createElement('div');
+      row.className = 'titem';
+      const sp = document.createElement('span');
+      const full = t.cardText || t.label || `Favori ${i + 1}`;
+      sp.textContent = `${i + 1}. ${targetDisplayName(t, i)}`;
+      sp.title = full;
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'clr';
+      rm.textContent = '×';
+      rm.setAttribute('aria-label', `${full} favorisini kaldır`);
+      rm.addEventListener('click', () => {
+        cfg.targets.splice(i, 1);
+        if (targetIdx >= cfg.targets.length) targetIdx = 0;
+        cfg.searchSel = cfg.targets[0] ? cfg.targets[0].sel : '';
+        cfg.searchLabel = cfg.targets[0] ? cfg.targets[0].label : '';
+        cfg.searchCardText = cfg.targets[0] ? cfg.targets[0].cardText : '';
+        save(); render();
+        log(`Favori kaldırıldı (${cfg.targets.length} kaldı).`);
+      });
+      row.appendChild(sp);
+      row.appendChild(rm);
+      tBox.appendChild(row);
+    });
     $('ntfy').value = cfg.ntfyTopic;
     $('testNtfy').disabled = !cfg.ntfyTopic;
     $('go').textContent = cfg.running ? 'Durdur' : 'Başlat';
@@ -411,24 +497,34 @@
     return document.body;
   }
 
-  function findSearchButton() {
-    if (cfg.searchSel || cfg.searchCardText) {
-      if (cfg.searchCardText) {
-        const wantCard = cfg.searchCardText.toLocaleLowerCase('tr');
-        const wantLbl = cfg.searchLabel ? cfg.searchLabel.toLocaleLowerCase('tr') : '';
-        const byCard = [...document.querySelectorAll(CLICKABLE)].find((b) => {
-          if (!isVisible(b) || b.closest('header,nav,.ant-layout-header')) return false;
-          if (wantLbl && labelOf(b).toLocaleLowerCase('tr') !== wantLbl) return false;
-          const sig = cardTextOf(b).toLocaleLowerCase('tr');
-          return sig && (sig === wantCard || sig.includes(wantCard) || wantCard.includes(sig));
-        });
-        if (byCard) return byCard;
-      }
-      if (cfg.searchSel) {
-        const el = safeQuery(cfg.searchSel);
-        if (!el || !isVisible(el)) return null;
-        if (cfg.searchLabel && labelOf(el).toLocaleLowerCase('tr') !== cfg.searchLabel.toLocaleLowerCase('tr')) return null;
-        return el;
+  function findSearchButtonFor(target) {
+    if (!target) return null;
+    if (target.cardText) {
+      const wantCard = target.cardText.toLocaleLowerCase('tr');
+      const wantLbl = target.label ? target.label.toLocaleLowerCase('tr') : '';
+      const byCard = [...document.querySelectorAll(CLICKABLE)].find((b) => {
+        if (!isVisible(b) || b.closest('header,nav,.ant-layout-header')) return false;
+        if (wantLbl && labelOf(b).toLocaleLowerCase('tr') !== wantLbl) return false;
+        const sig = cardTextOf(b).toLocaleLowerCase('tr');
+        return sig && (sig === wantCard || sig.includes(wantCard) || wantCard.includes(sig));
+      });
+      if (byCard) return byCard;
+    }
+    if (target.sel) {
+      const el = safeQuery(target.sel);
+      if (!el || !isVisible(el)) return null;
+      if (target.label && labelOf(el).toLocaleLowerCase('tr') !== target.label.toLocaleLowerCase('tr')) return null;
+      return el;
+    }
+    return null;
+  }
+
+  function findSearchButton(target) {
+    if (target) return findSearchButtonFor(target);
+    if (cfg.targets.length) {
+      for (const t of cfg.targets) {
+        const el = findSearchButtonFor(t);
+        if (el) return el;
       }
       return null;
     }
@@ -527,6 +623,18 @@
     return null;
   }
 
+  // MHRS'de randevu varken açılan "Alternatif Hastaneler / RND4003" bilgi penceresini bulur (kapatılıp gerçek sonuç okunur).
+  function findAltHospitalModal() {
+    for (const d of document.querySelectorAll(DIALOG_SEL)) {
+      if (!isVisible(d)) continue;
+      const txt = d.innerText || '';
+      if (isNoResultText(txt) || !isAltHospitalText(txt)) continue;
+      const okBtn = [...d.querySelectorAll(CLICKABLE)].find((b) => isVisible(b) && /^(tamam|kapat|ok)$/i.test(labelOf(b))) || null;
+      return { dialog: d, okBtn };
+    }
+    return null;
+  }
+
   // Favori sadece hekim içeriyorsa açılan "Hekimler" seçim penceresindeki tıklanabilir hekim/hastane kartını bulur.
   function findDoctorModalItem() {
     for (const d of document.querySelectorAll(DIALOG_SEL)) {
@@ -576,9 +684,14 @@
   function schedule(first, summary) {
     clearTimeout(timer);
     if (!cfg.running) return;
-    const delay = Math.min(first ? 4000 : randInt(cfg.minSec, cfg.maxSec) * 1000 * backoff, 15 * 60 * 1000);
+    const waitWin = msUntilWorkWindow(cfg.workFrom, cfg.workTo);
+    const delay = waitWin > 0
+      ? Math.min(waitWin, 10 * 60 * 1000)
+      : Math.min(first ? 4000 : randInt(cfg.minSec, cfg.maxSec) * 1000 * backoff, 15 * 60 * 1000);
     nextAt = Date.now() + delay;
-    if (summary) {
+    if (waitWin > 0) {
+      setStatus(`beklemede (${cfg.workFrom}–${cfg.workTo})`);
+    } else if (summary) {
       pushNativeStatus(`${summary} · Sonraki ~${fmtHM(nextAt)}`);
     } else if (first) {
       pushNativeStatus(`Başladı · İlk kontrol ~${fmtHM(nextAt)}`);
@@ -608,6 +721,43 @@
     stop(reason);
   }
 
+  const TIME_ONLY_RE = /^([01]?\d|2[0-3]):([0-5]\d)$/;
+
+  function timeMatchesCfg(hhmm) {
+    if (!hhmm) return true;
+    const m = TIME_ONLY_RE.exec(hhmm.trim());
+    if (!m) return false;
+    const norm = `${pad(+m[1])}:${m[2]}`;
+    if (cfg.timeFrom && norm < cfg.timeFrom) return false;
+    if (cfg.timeTo && norm > cfg.timeTo) return false;
+    return true;
+  }
+
+  function isDisabledEl(el) {
+    return !!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.classList.contains('ant-btn-disabled') || el.classList.contains('disabled'));
+  }
+
+  // "Randevu Al" ekranındaki saat grubu başlıklarını (> 08:00, > 09:00 ...) bulur.
+  function findHourGroups() {
+    const headers = [...document.querySelectorAll('.ant-collapse-header, [role="button"], button, div')].filter((el) => {
+      if (!isVisible(el) || isDisabledEl(el) || el.closest('#mhrs-takipci-host, header, nav')) return false;
+      const t = (el.innerText || '').trim();
+      return TIME_ONLY_RE.test(t) && (el.classList.contains('ant-collapse-header') || el.matches('[role="button"],button') || el.querySelector('.anticon-right, .anticon-down, svg'));
+    });
+    return headers;
+  }
+
+  // Açılan saat grubunun içindeki ilk müsait dakika butonunu (ör. 09:10) bulur.
+  function findAvailableMinuteSlot(groupEl) {
+    const item = groupEl && groupEl.closest ? groupEl.closest('.ant-collapse-item') : null;
+    const container = (item && item.querySelector('.ant-collapse-content')) || document.querySelector('.ant-collapse-content-active') || document.body;
+    return [...container.querySelectorAll(CLICKABLE)].find((b) => {
+      if (!isVisible(b) || isDisabledEl(b) || b.closest('#mhrs-takipci-host, .ant-collapse-header')) return false;
+      const t = labelOf(b);
+      return TIME_ONLY_RE.test(t) && timeMatchesCfg(t);
+    }) || null;
+  }
+
   async function tryBook(scope, slot) {
     const el = findSlotClickable(scope, slot);
     if (!el) { log('Slot elemanı bulunamadı; MHRS’de elle al.'); return 'slot bulunamadı'; }
@@ -622,6 +772,43 @@
     }
     $('cancel').hidden = true;
     el.click();
+    await waitFor(() => findHourGroups().length > 0 || findDialogConfirm(), 6000);
+    await settle(600, 3500);
+    if (cancelBook) { log('Otomatik alma iptal edildi.'); return 'otomatik alma iptal edildi'; }
+
+    // Güvenlik: MHRS randevu kapılınca uzak bir tarihe (ör. 21.12) düşmüş olabilir; ekrandaki tarihi doğrula.
+    const pageDates = extractSlots(stripAltHospitalText(document.body ? document.body.innerText || '' : ''));
+    const validDates = filterSlots(pageDates, cfg.from || todayISO(), cfg.to);
+    if (pageDates.length && !validDates.length) {
+      log(`Uygun tarih kapılmış (ekrandaki en yakın: ${fmt(pageDates[0])}); otomatik alma iptal edildi.`);
+      return 'tarih kapılmış';
+    }
+
+    // Saat grubu akordiyonu (> 08:00, > 09:00 ...) varsa uygun saati aç ve dakika slotunu seç.
+    const groups = findHourGroups();
+    if (groups.length) {
+      const matchingGroups = groups.filter((g) => {
+        const hh = ((g.innerText || '').trim().slice(0, 2));
+        if (cfg.timeFrom && hh < cfg.timeFrom.slice(0, 2)) return false;
+        if (cfg.timeTo && hh > cfg.timeTo.slice(0, 2)) return false;
+        return true;
+      });
+      let pickedSlot = null;
+      for (const g of matchingGroups) {
+        if (cancelBook) { log('Otomatik alma iptal edildi.'); return 'otomatik alma iptal edildi'; }
+        g.click();
+        pickedSlot = await waitFor(() => findAvailableMinuteSlot(g), 2000);
+        if (pickedSlot) break;
+      }
+      if (!pickedSlot) {
+        log('Uygun saat diliminde boş dakika bulunamadı; MHRS’de elle seç.');
+        alarm();
+        return 'saat seçimi gerekli';
+      }
+      log('Saat seçildi: ' + labelOf(pickedSlot));
+      pickedSlot.click();
+    }
+
     const confirmBtn = await waitFor(findDialogConfirm, 6000);
     if (cancelBook) { log('Otomatik alma iptal edildi.'); return 'otomatik alma iptal edildi'; }
     if (!confirmBtn) { log('Onay butonu bulunamadı; MHRS’de elle onayla.'); alarm(); return 'elle onay gerekli'; }
@@ -631,10 +818,11 @@
     return 'otomatik alma denendi';
   }
 
-  async function onMatch(scope, matches) {
+  async function onMatch(scope, matches, targetName) {
     const list = matches.slice(0, 5).map(fmt).join(', ');
-    log('UYGUN: ' + list);
-    notify('MHRS: randevu açıldı!', list, { priority: 'high', tags: 'calendar,bell' }); alarm();
+    const detail = targetName ? `${targetName}: ${list}` : list;
+    log('UYGUN: ' + detail);
+    notify('MHRS: randevu açıldı!', detail, { priority: 'high', tags: 'calendar,bell' }); alarm();
     cfg.running = false; save(); clearTimeout(timer);
     const reason = cfg.autoBook ? await tryBook(scope, matches[0]) : 'eşleşme bulundu';
     stop(reason);
@@ -642,8 +830,14 @@
 
   async function cycle() {
     if (!cfg.running || busy) return;
+    if (msUntilWorkWindow(cfg.workFrom, cfg.workTo) > 0) return schedule(false);
     busy = true;
-    setStatus('kontrol ediliyor…');
+    const activeIdx = cfg.targets.length ? (targetIdx % cfg.targets.length) : 0;
+    const activeTarget = cfg.targets.length ? cfg.targets[activeIdx] : null;
+    const targetName = cfg.targets.length > 1 ? targetDisplayName(activeTarget, activeIdx) : '';
+    const prefix = targetName ? `[${activeIdx + 1}/${cfg.targets.length}] ${targetName} · ` : '';
+    const advanceTarget = () => { if (cfg.targets.length > 1) targetIdx = nextTargetIndex(activeIdx, cfg.targets.length); };
+    setStatus(targetName ? `kontrol: ${targetName}…` : 'kontrol ediliyor…');
     try {
       let b = detectBlock();
       if (b) return halt(b);
@@ -659,21 +853,22 @@
         await settle();
         if (!cfg.running) return;
       } else {
-        if (!findSearchButton()) await returnToSearchScreen(false);
+        if (!findSearchButton(activeTarget)) await returnToSearchScreen(false);
         if (!cfg.running) return;
-        const btn = findSearchButton();
+        const btn = findSearchButton(activeTarget);
         if (!btn) {
           backoff = Math.min(backoff * 2, 8);
-          log('Ara butonu bulunamadı. Favoriler/arama ekranında ol ya da "Ara butonu seç" kullan.');
+          log(`${prefix}Ara butonu bulunamadı. Favoriler ekranında ol ya da "Ara butonu ekle" kullan.`);
+          advanceTarget();
           return schedule();
         }
         btn.click();
-        await waitFor(() => findDoctorModalItem() || findNoResultModal() || !findSearchButton(), 4500);
+        await waitFor(() => findDoctorModalItem() || findNoResultModal() || !findSearchButton(activeTarget), 4500);
         await settle();
         if (!cfg.running) return;
         const docItem = findDoctorModalItem();
         if (docItem) {
-          log('Hekimler penceresinde kart seçildi.');
+          log(`${prefix}Hekimler penceresinde kart seçildi.`);
           docItem.click();
           await waitFor(() => findNoResultModal() || !findDoctorModalItem(), 4500);
           await settle();
@@ -690,18 +885,26 @@
         }
         await returnToSearchScreen();
         backoff = 1;
-        log('Uygun randevu bulunamadı; önceki ekrana dönüldü.');
-        const sum = `Son kontrol: ${fmtHM(Date.now())} · randevu yok`;
+        advanceTarget();
+        log(`${prefix}Uygun randevu bulunamadı; önceki ekrana dönüldü.`);
+        const sum = `${prefix}Son kontrol: ${fmtHM(Date.now())} · randevu yok`;
         setStatus(sum);
         return schedule(false, sum);
       }
+      const altModal = findAltHospitalModal();
+      if (altModal && altModal.okBtn) {
+        altModal.okBtn.click();
+        await settle(600, 3500);
+        if (!cfg.running) return;
+      }
       const scope = getScope();
-      const scopeText = scope.innerText || '';
+      const scopeText = stripAltHospitalText(scope.innerText || '');
       if (isNoResultText(scopeText)) {
         await returnToSearchScreen();
         backoff = 1;
-        log('Kriterlere uygun randevu bulunamadı; önceki ekrana dönüldü.');
-        const sum = `Son kontrol: ${fmtHM(Date.now())} · randevu yok`;
+        advanceTarget();
+        log(`${prefix}Kriterlere uygun randevu bulunamadı; önceki ekrana dönüldü.`);
+        const sum = `${prefix}Son kontrol: ${fmtHM(Date.now())} · randevu yok`;
         setStatus(sum);
         return schedule(false, sum);
       }
@@ -709,13 +912,14 @@
       const matches = filterSlots(slots, cfg.from || todayISO(), cfg.to, cfg.timeFrom, cfg.timeTo);
       backoff = 1;
       if (!matches.length) {
-        log(slots.length ? `Aralıkta yok (en yakın görülen: ${fmt(slots[0])}).` : 'Sayfada hiç tarih görünmedi (randevu yok ya da alan yanlış).');
-        const sum = `Son kontrol: ${fmtHM(Date.now())} · ${slots.length ? fmt(slots[0]) : 'randevu yok'}`;
+        log(`${prefix}` + (slots.length ? `Aralıkta yok (en yakın görülen: ${fmt(slots[0])}).` : 'Sayfada hiç tarih görünmedi (randevu yok ya da alan yanlış).'));
+        const sum = `${prefix}Son kontrol: ${fmtHM(Date.now())} · ${slots.length ? fmt(slots[0]) : 'randevu yok'}`;
         setStatus(sum);
         await returnToSearchScreen();
+        advanceTarget();
         return schedule(false, sum);
       }
-      await onMatch(scope, matches);
+      await onMatch(scope, matches, targetName);
     } catch (e) {
       console.warn('[MHRS Takipçi]', e);
       log('Kontrol sırasında beklenmeyen bir sorun oluştu; biraz sonra tekrar denenecek.');
@@ -731,6 +935,7 @@
   const readCfg = () => {
     cfg.from = $('from').value; cfg.to = $('to').value;
     cfg.timeFrom = $('timeFrom').value; cfg.timeTo = $('timeTo').value;
+    cfg.workFrom = $('workFrom').value; cfg.workTo = $('workTo').value;
     cfg.minSec = Math.max(30, +$('minSec').value || DEFAULTS.minSec);
     cfg.maxSec = Math.max(cfg.minSec + 10, +$('maxSec').value || DEFAULTS.maxSec);
     cfg.autoBook = $('auto').checked; cfg.dryRun = $('dry').checked;
@@ -744,7 +949,9 @@
     save(); render();
     return true;
   };
-  ['from', 'to', 'timeFrom', 'timeTo', 'minSec', 'maxSec', 'auto', 'dry', 'ntfy'].forEach((id) => $(id).addEventListener('change', readCfg));
+  ['from', 'to', 'timeFrom', 'timeTo', 'workFrom', 'workTo', 'minSec', 'maxSec', 'auto', 'dry', 'ntfy'].forEach((id) => $(id).addEventListener('change', readCfg));
+  $('wNight').addEventListener('click', () => { $('workFrom').value = '19:00'; $('workTo').value = '09:00'; readCfg(); });
+  $('clrWork').addEventListener('click', () => { $('workFrom').value = ''; $('workTo').value = ''; readCfg(); log('Çalışma saati temizlendi (7/24 aktif).'); });
   $('ntfy').addEventListener('input', () => { $('testNtfy').disabled = !parseNtfyTopic($('ntfy').value); });
   $('testNtfy').addEventListener('click', async () => {
     if (!readCfg() || !cfg.ntfyTopic) return;
@@ -763,8 +970,24 @@
   $('d7').addEventListener('click', () => setDays(7));
   $('pickScope').addEventListener('click', async () => { const r = await pick('Sonuç alanı'); if (r && r.sel) { cfg.scopeSel = r.sel; save(); render(); log('Sonuç alanı kaydedildi.'); } });
   $('clrScope').addEventListener('click', () => { cfg.scopeSel = ''; save(); render(); log('Sonuç alanı sıfırlandı (tüm sayfa).'); });
-  $('pickBtn').addEventListener('click', async () => { const r = await pick('Ara butonu', true); if (r && r.sel) { cfg.searchSel = r.sel; cfg.searchLabel = r.label || ''; cfg.searchCardText = r.cardText || ''; save(); render(); log('Ara butonu kaydedildi.'); } });
-  $('clrBtn').addEventListener('click', () => { cfg.searchSel = ''; cfg.searchLabel = ''; cfg.searchCardText = ''; save(); render(); log('Ara butonu sıfırlandı (otomatik).'); });
+  $('pickBtn').addEventListener('click', async () => {
+    const r = await pick('Ara butonu', true);
+    if (r && r.sel) {
+      const item = { sel: r.sel, label: r.label || '', cardText: r.cardText || '' };
+      const dup = cfg.targets.some((t) => (item.cardText && t.cardText === item.cardText) || (!item.cardText && t.sel === item.sel));
+      if (dup) {
+        log('Bu favori zaten listede.');
+      } else {
+        cfg.targets.push(item);
+        cfg.searchSel = cfg.targets[0].sel;
+        cfg.searchLabel = cfg.targets[0].label;
+        cfg.searchCardText = cfg.targets[0].cardText;
+        save(); render();
+        log(`Favori eklendi (${cfg.targets.length}.): ${targetDisplayName(item, cfg.targets.length - 1)}`);
+      }
+    }
+  });
+  $('clrBtn').addEventListener('click', () => { cfg.targets = []; targetIdx = 0; cfg.searchSel = ''; cfg.searchLabel = ''; cfg.searchCardText = ''; save(); render(); log('Tüm favori butonları temizlendi.'); });
   $('cancel').addEventListener('click', () => { cancelBook = true; });
   $('tg').addEventListener('click', (e) => { e.stopPropagation(); setCollapsed(!$('bd').hidden); });
   $('hd').addEventListener('click', () => { if ($('bd').hidden) setCollapsed(false); });

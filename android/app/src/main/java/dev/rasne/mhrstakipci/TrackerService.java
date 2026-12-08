@@ -9,10 +9,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
+import android.media.Ringtone;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 
 public class TrackerService extends Service {
@@ -28,6 +31,33 @@ public class TrackerService extends Service {
 
     private PowerManager.WakeLock wakeLock;
     private boolean inForeground = false;
+    private static final Handler alertHandler = new Handler(Looper.getMainLooper());
+    private static Ringtone activeRingtone = null;
+
+    private static void playAlertSound(Context ctx) {
+        alertHandler.post(() -> {
+            try {
+                if (activeRingtone != null && activeRingtone.isPlaying()) {
+                    activeRingtone.stop();
+                }
+                Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+                if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+                Ringtone r = RingtoneManager.getRingtone(ctx.getApplicationContext(), uri);
+                if (r == null) return;
+                r.setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build());
+                activeRingtone = r;
+                r.play();
+                alertHandler.postDelayed(() -> {
+                    try {
+                        if (activeRingtone == r && r.isPlaying()) r.stop();
+                    } catch (Exception ignored) {}
+                }, 4000L);
+            } catch (Exception ignored) {}
+        });
+    }
 
     public static void ensureChannels(Context ctx) {
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -67,10 +97,17 @@ public class TrackerService extends Service {
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))
+                .setCategory(Notification.CATEGORY_EVENT)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setLocalOnly(false)
                 .setAutoCancel(true)
                 .setContentIntent(pi);
 
-        nm.notify(NOTIF_ALERT_ID, b.build());
+        int notifId = NOTIF_ALERT_ID + (int) ((System.currentTimeMillis() / 1000L) % 1000L);
+        nm.notify(notifId, b.build());
+        if (highPriority) {
+            playAlertSound(ctx);
+        }
     }
 
     public static void updateStatus(Context ctx, String text) {
