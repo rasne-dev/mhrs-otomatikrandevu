@@ -1,0 +1,231 @@
+package dev.rasne.mhrstakipci;
+
+import android.annotation.SuppressLint;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.JsResult;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Iterator;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class WebHolder {
+    private static final String MHRS_URL = "https://mhrs.gov.tr/vatandas/#/";
+    private static WebView webView;
+    private static boolean trackingActive = false;
+    private static String cachedScript = null;
+    private static final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private static final ExecutorService netExec = Executors.newSingleThreadExecutor();
+
+    private WebHolder() {}
+
+    public static boolean isTrackingActive() {
+        return trackingActive;
+    }
+
+    public static void stopFromNative() {
+        trackingActive = false;
+        mainHandler.post(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript("window.__mhrsStop && window.__mhrsStop();", null);
+            }
+        });
+    }
+
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    public static WebView getOrCreate(Context ctx) {
+        Context appCtx = ctx.getApplicationContext();
+        if (webView != null) {
+            return webView;
+        }
+        webView = new WebView(appCtx);
+        WebSettings s = webView.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setJavaScriptCanOpenWindowsAutomatically(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        String ua = s.getUserAgentString();
+        if (ua != null) {
+            s.setUserAgentString(ua.replace("; wv", ""));
+        }
+
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        cm.setAcceptThirdPartyCookies(webView, true);
+
+        webView.addJavascriptInterface(new AndroidBridge(appCtx), "AndroidBridge");
+
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+                return super.onJsConfirm(view, url, message, result);
+            }
+        });
+
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (url != null && (url.startsWith("https://mhrs.gov.tr") || url.contains(".mhrs.gov.tr"))) {
+                    injectUserscript(appCtx, view);
+                }
+            }
+        });
+
+        webView.loadUrl(MHRS_URL);
+        return webView;
+    }
+
+    private static void injectUserscript(Context appCtx, WebView view) {
+        String script = loadUserscript(appCtx);
+        if (script == null) return;
+
+        String ver = "apk";
+        try {
+            ver = appCtx.getPackageManager().getPackageInfo(appCtx.getPackageName(), 0).versionName + "-apk";
+        } catch (Exception ignored) {}
+
+        String shim = "(function(){"
+                + "if(window.__mhrsApkShim) return;"
+                + "window.__mhrsApkShim = true;"
+                + "window.GM_info = { script: { version: '" + ver + "' } };"
+                + "window.GM_getValue = function(k, d){ return window.AndroidBridge.getValue(String(k), d === undefined ? '' : String(d)); };"
+                + "window.GM_setValue = function(k, v){ window.AndroidBridge.setValue(String(k), String(v)); };"
+                + "var _cbId = 1; window.__gmCbs = {};"
+                + "window.__gmDone = function(id, status){ var cb = window.__gmCbs[id]; delete window.__gmCbs[id]; if(!cb) return; if(status > 0){ if(cb.onload) cb.onload({ status: status }); } else { if(cb.onerror) cb.onerror(); } };"
+                + "window.GM_xmlhttpRequest = function(o){ var id = _cbId++; window.__gmCbs[id] = o; window.AndroidBridge.httpPost(id, o.url || '', o.data || '', JSON.stringify(o.headers || {})); };"
+                + "})();\n";
+
+        view.evaluateJavascript(shim + script, null);
+    }
+
+    private static String loadUserscript(Context appCtx) {
+        if (cachedScript != null) return cachedScript;
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(
+                appCtx.getAssets().open("mhrs-otomatikrandevu.user.js"), StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line).append('\n');
+            }
+            cachedScript = sb.toString();
+            return cachedScript;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public static class AndroidBridge {
+        private final Context appCtx;
+        private final SharedPreferences prefs;
+
+        AndroidBridge(Context appCtx) {
+            this.appCtx = appCtx;
+            this.prefs = appCtx.getSharedPreferences("mhrs_cfg", Context.MODE_PRIVATE);
+        }
+
+        @JavascriptInterface
+        public String getValue(String key, String defVal) {
+            return prefs.getString(key, defVal);
+        }
+
+        @JavascriptInterface
+        public void setValue(String key, String value) {
+            prefs.edit().putString(key, value).apply();
+        }
+
+        @JavascriptInterface
+        public void setTracking(boolean running) {
+            trackingActive = running;
+            mainHandler.post(() -> {
+                Intent i = new Intent(appCtx, TrackerService.class);
+                if (running) {
+                    i.setAction(TrackerService.ACTION_START);
+                    i.putExtra(TrackerService.EXTRA_TEXT, "Takip çalışıyor…");
+                    appCtx.startForegroundService(i);
+                } else {
+                    i.setAction(TrackerService.ACTION_STOP);
+                    appCtx.startService(i);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void onStatus(boolean running, String text) {
+            trackingActive = running;
+            if (!running) return;
+            mainHandler.post(() -> {
+                Intent i = new Intent(appCtx, TrackerService.class);
+                i.setAction(TrackerService.ACTION_UPDATE);
+                i.putExtra(TrackerService.EXTRA_TEXT, text);
+                appCtx.startForegroundService(i);
+            });
+        }
+
+        @JavascriptInterface
+        public void notify(String title, String body, boolean highPriority) {
+            mainHandler.post(() -> TrackerService.sendAlert(appCtx, title, body, highPriority));
+        }
+
+        @JavascriptInterface
+        public void httpPost(int cbId, String urlStr, String body, String headersJson) {
+            if (urlStr == null || !urlStr.startsWith("https://ntfy.sh/")) {
+                deliverHttp(cbId, 0);
+                return;
+            }
+            netExec.execute(() -> {
+                int code = 0;
+                HttpURLConnection conn = null;
+                try {
+                    conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(8000);
+                    conn.setDoOutput(true);
+                    JSONObject hdrs = new JSONObject(headersJson);
+                    Iterator<String> keys = hdrs.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        conn.setRequestProperty(k, hdrs.optString(k, ""));
+                    }
+                    byte[] bytes = (body != null ? body : "").getBytes(StandardCharsets.UTF_8);
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(bytes);
+                    }
+                    code = conn.getResponseCode();
+                } catch (Exception ignored) {
+                    code = 0;
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+                deliverHttp(cbId, code);
+            });
+        }
+
+        private void deliverHttp(int cbId, int status) {
+            mainHandler.post(() -> {
+                if (webView != null) {
+                    webView.evaluateJavascript("window.__gmDone && window.__gmDone(" + cbId + "," + status + ");", null);
+                }
+            });
+        }
+    }
+}

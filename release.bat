@@ -14,8 +14,11 @@ goto parse_args
 
 set "SCRIPT_FILE=mhrs-otomatikrandevu.user.js"
 set "TEST_FILE=test\logic.test.js"
+set "GRADLE_FILE=android\app\build.gradle"
 set "DIST_DIR=dist"
-set "ARTIFACT=%DIST_DIR%\%SCRIPT_FILE%"
+set "ARTIFACT_JS=%DIST_DIR%\%SCRIPT_FILE%"
+set "ARTIFACT_APK=%DIST_DIR%\mhrs-takipci.apk"
+set "GRADLE_BIN=%USERPROFILE%\.gradle\wrapper\dists\gradle-8.14.3-bin\cv11ve7ro1n3o1j4so8xd9n66\gradle-8.14.3\bin\gradle.bat"
 
 where node >nul 2>&1
 if errorlevel 1 (
@@ -62,45 +65,94 @@ if "%KEEP_VERSION%"=="1" (
     set "NEXT_VER=!MAJ!.!MIN!.!PAT!"
 )
 
+set "CUR_CODE="
+if exist "%GRADLE_FILE%" (
+    for /f "tokens=2" %%c in ('findstr /c:"versionCode" "%GRADLE_FILE%"') do (
+        if not defined CUR_CODE set "CUR_CODE=%%c"
+    )
+)
+if defined CUR_CODE (
+    if "%KEEP_VERSION%"=="1" (
+        set "NEXT_CODE=%CUR_CODE%"
+    ) else (
+        set /a "NEXT_CODE=%CUR_CODE%+1"
+    )
+)
+
 if "%DRY_RUN%"=="1" (
-    echo [DRY-RUN] Mevcut surum : %CUR_VER%
-    echo [DRY-RUN] Hedef surum  : %NEXT_VER%
+    echo [DRY-RUN] Mevcut surum : %CUR_VER% ^(versionCode: %CUR_CODE%^)
+    echo [DRY-RUN] Hedef surum  : %NEXT_VER% ^(versionCode: %NEXT_CODE%^)
     echo [DRY-RUN] Dogrulama    : node --check %SCRIPT_FILE% ^&^& node %TEST_FILE%
-    echo [DRY-RUN] Cikti dosyasi: %ARTIFACT%
+    echo [DRY-RUN] APK derleme  : android assembleDebug
+    echo [DRY-RUN] Cikti JS     : %ARTIFACT_JS%
+    echo [DRY-RUN] Cikti APK    : %ARTIFACT_APK%
     exit /b 0
 )
 
 if not "%NEXT_VER%"=="%CUR_VER%" (
     node -e "const fs=require('fs');const p='mhrs-otomatikrandevu.user.js';const s=fs.readFileSync(p,'utf8');const u=s.replace(/(\/\/\s*@version\s+)\d+\.\d+\.\d+/,'$1%NEXT_VER%');if(s===u){process.exit(1);}fs.writeFileSync(p,u,'utf8');"
     if errorlevel 1 (
-        echo [HATA] Surum guncellenemedi.
+        echo [HATA] Userscript surumu guncellenemedi.
         exit /b 1
+    )
+    if exist "%GRADLE_FILE%" (
+        node -e "const fs=require('fs');const p='android/app/build.gradle';let s=fs.readFileSync(p,'utf8');s=s.replace(/versionCode\s+\d+/,'versionCode %NEXT_CODE%').replace(/versionName\s+'[^']+'/,'versionName \x27%NEXT_VER%\x27');fs.writeFileSync(p,s,'utf8');"
+        if errorlevel 1 (
+            echo [HATA] Android build.gradle surumu guncellenemedi.
+            exit /b 1
+        )
     )
 )
 
-echo [1/3] Sozdizimi kontrolu...
+echo [1/4] Sozdizimi kontrolu...
 node --check "%SCRIPT_FILE%"
 if errorlevel 1 (
     echo [HATA] Sozdizimi kontrolu basarisiz.
     exit /b 1
 )
 
-echo [2/3] Birim testleri...
+echo [2/4] Birim testleri...
 node "%TEST_FILE%"
 if errorlevel 1 (
     echo [HATA] Testler basarisiz.
     exit /b 1
 )
 
-echo [3/3] Dagitim ciktisi hazirlaniyor...
+echo [3/4] Dagitim JS hazirlaniyor...
 if not exist "%DIST_DIR%" mkdir "%DIST_DIR%"
-copy /y "%SCRIPT_FILE%" "%ARTIFACT%" >nul
+copy /y "%SCRIPT_FILE%" "%ARTIFACT_JS%" >nul
 if errorlevel 1 (
-    echo [HATA] Cikti dosyasi kopyalanamadi.
+    echo [HATA] JS dosyasi kopyalanamadi.
     exit /b 1
 )
 
+if exist "%GRADLE_FILE%" (
+    echo [4/4] Android APK derleniyor...
+    if not exist "%GRADLE_BIN%" (
+        echo [HATA] Gradle bulunamadi: %GRADLE_BIN%
+        exit /b 1
+    )
+    pushd android
+    call "%GRADLE_BIN%" assembleDebug --no-daemon --console=plain
+    set "G_ERR=!errorlevel!"
+    popd
+    if not "!G_ERR!"=="0" (
+        echo [HATA] Android APK derlemesi basarisiz.
+        exit /b 1
+    )
+    if not exist "android\app\build\outputs\apk\debug\app-debug.apk" (
+        echo [HATA] APK ciktisi bulunamadi.
+        exit /b 1
+    )
+    copy /y "android\app\build\outputs\apk\debug\app-debug.apk" "%ARTIFACT_APK%" >nul
+    if errorlevel 1 (
+        echo [HATA] APK kopyalanamadi.
+        exit /b 1
+    )
+)
+
 echo.
-echo [TAMAM] Surum: %CUR_VER% -^> %NEXT_VER%
-echo [TAMAM] Cikti: %ARTIFACT%
+echo [TAMAM] Surum: %CUR_VER% -^> %NEXT_VER% ^(versionCode: %CUR_CODE% -^> %NEXT_CODE%^)
+echo [TAMAM] JS   : %ARTIFACT_JS%
+if exist "%ARTIFACT_APK%" echo [TAMAM] APK  : %ARTIFACT_APK%
 exit /b 0

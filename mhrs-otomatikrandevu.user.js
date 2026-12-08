@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.2.0
+// @version      0.2.1
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -173,7 +173,12 @@
     $('log').textContent = logLines.slice(-8).join('\n');
     $('log').scrollTop = 1e9;
   }
-  const setStatus = (t) => { $('st').textContent = t; $('st').title = t; $('hd').title = 'MHRS Takipçi — ' + t; };
+  const setStatus = (t) => {
+    $('st').textContent = t; $('st').title = t; $('hd').title = 'MHRS Takipçi — ' + t;
+    if (window.AndroidBridge && window.AndroidBridge.onStatus) {
+      try { window.AndroidBridge.onStatus(!!cfg.running, t); } catch (e) { /* yoksay */ }
+    }
+  };
   function setErr(msg) {
     $('err').textContent = msg || '';
     $('err').hidden = !msg;
@@ -286,6 +291,9 @@
       }, { once: true });
     }
     document.title = '🔔 ' + title;
+    if (window.AndroidBridge && window.AndroidBridge.notify) {
+      try { window.AndroidBridge.notify(title, body, !ntfyOpts || ntfyOpts.priority === 'high'); } catch (e) { /* yoksay */ }
+    }
     if (cfg.ntfyTopic) sendNtfy(title, body, ntfyOpts);
   }
 
@@ -503,6 +511,9 @@
   function stop(reason) {
     cfg.running = false; save();
     clearTimeout(timer); backoff = 1;
+    if (window.AndroidBridge && window.AndroidBridge.setTracking) {
+      try { window.AndroidBridge.setTracking(false); } catch (e) { /* yoksay */ }
+    }
     setStatus(reason ? 'durdu: ' + reason : 'durdu');
     render();
   }
@@ -674,6 +685,9 @@
     if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
     if (cfg.autoBook && !cfg.dryRun && !window.confirm('Otomatik alma AÇIK ve deneme modu KAPALI. Uygun slot bulunursa script randevuyu almayı deneyecek. Devam edilsin mi?')) return;
     cfg.running = true; save(); render();
+    if (window.AndroidBridge && window.AndroidBridge.setTracking) {
+      try { window.AndroidBridge.setTracking(true); } catch (e) { /* yoksay */ }
+    }
     log(`Başladı. Aralık: ${cfg.from || 'bugün'} → ${cfg.to || 'sınırsız'}, ${cfg.minSec}-${cfg.maxSec} sn.`);
     schedule(true);
   });
@@ -682,8 +696,14 @@
     if (cfg.running && !busy) setStatus(`çalışıyor · sonraki ${Math.max(0, Math.round((nextAt - Date.now()) / 1000))} sn`);
   }, 1000);
 
+  window.__mhrsStop = () => { if (cfg.running) { stop('bildirimden durduruldu'); log('Bildirimden durduruldu.'); } };
   $('ver').textContent = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? 'v' + GM_info.script.version : '';
   render();
   log('Hazır. En sorunsuz yöntem: Favoriler ekranında "Ara butonu seç" ile ilgili "Randevu Al" butonunu seç, sonra Başlat.');
-  if (cfg.running) { log('Sayfa yenilendi, takip devam ediyor.'); schedule(true); }
+  if (cfg.running) {
+    if (window.AndroidBridge && window.AndroidBridge.setTracking) {
+      try { window.AndroidBridge.setTracking(true); } catch (e) { /* yoksay */ }
+    }
+    log('Sayfa yenilendi, takip devam ediyor.'); schedule(true);
+  }
 })();

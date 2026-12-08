@@ -4,7 +4,7 @@ MHRS'de sürekli gittiğin doktor/klinik için belirlediğin tarih aralığında
 
 > **Uyarı:** Bu proje yalnızca **test ve kişisel takip amaçlıdır**. MHRS'nin kendi alarm sistemi ileri bir tarihte randevu göründüğünde kurulamadığı için, sürekli gittiğiniz kendi doktorunuzda yakın tarihte iptal/boşluk açılırsa haberdar olabilmeniz amacıyla hazırlanmıştır. Toplu veya kötüye kullanıma yönelik değildir; kullanım sorumluluğu kullanıcıya aittir.
 >
-> **Durum: 0.2.0 — gerçek MHRS üzerinde test ediliyor.** Önce "Deneme modu" ile dene.
+> **Durum: 0.2.1 — gerçek MHRS üzerinde test ediliyor.** Önce "Deneme modu" ile dene.
 
 ## Kurulum (Adım Adım Tampermonkey)
 
@@ -18,7 +18,14 @@ MHRS'de sürekli gittiğin doktor/klinik için belirlediğin tarih aralığında
    - **Elle:** Tampermonkey simgesi → **Yeni betik oluştur** → varsayılan içeriği silip `mhrs-otomatikrandevu.user.js` içeriğini yapıştır → `Ctrl+S` ile kaydet.
 4. **Doğrula:** `mhrs.gov.tr` adresini açtığında (veya güncellediysen sekmeyi yenilediğinde) sağ kenarda **MHRS Takipçi** görünmelidir.
 
-### Telefon (Android — Firefox)
+### Telefon (Android — Uygulama APK, Ekran Kapalı / Arka Plan Destekli)
+Firefox veya Tampermonkey kurmadan doğrudan Android uygulaması olarak kullanabilirsin:
+1. Son sürümden [mhrs-takipci.apk](https://github.com/rasne-dev/mhrs-otomatikrandevu/releases/latest/download/mhrs-takipci.apk) dosyasını indirip kur (Android "Bilinmeyen kaynaklar" izni isterse onayla).
+2. Uygulamayı açınca bildirim iznine **İzin ver** de ve üst bardaki **Pil İzni** butonuna 1 kez basıp pil optimizasyonundan muaf tut.
+3. Uygulama içinde `mhrs.gov.tr/vatandas` açılır; giriş yapıp **Favoriler** ekranında panelden **Ara butonu seç** → **Başlat** de.
+4. Takip başladığında üstte kalıcı bildirim (`MHRS Takipçi aktif`) görünür; uygulamayı arka plana atsan veya ekranı kapatsan bile kontrol sürer ve randevu açılınca sesli/titreşimli Android bildirimi gelir.
+
+### Telefon (Android — Firefox + Tampermonkey)
 > Android Chrome ve Brave eklenti desteklemez; **Firefox** (veya Microsoft Edge) gerekir.
 1. Google Play Store'dan **Firefox** kur.
 2. Firefox `⋮` menü → **Eklentiler** → **Tampermonkey** kur.
