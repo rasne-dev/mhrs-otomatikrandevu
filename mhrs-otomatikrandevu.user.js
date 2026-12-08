@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.1.6
+// @version      0.1.7
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -123,7 +123,7 @@
       .box{position:fixed;right:12px;bottom:12px;width:296px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);overflow-y:auto;z-index:2147483647;font:12px/1.4 system-ui,sans-serif;background:#fff;color:#111;border:1px solid #999;border-radius:8px;box-shadow:0 4px 16px #0004;box-sizing:border-box}
       .box.min{right:0;bottom:76px;width:auto;overflow:hidden;border-right:none;border-radius:14px 0 0 14px}
       .box.min .hd{border-bottom:none;padding:5px 7px;gap:5px;cursor:pointer}
-      .box.min .hd b,.box.min #st{display:none}
+      .box.min .hd b,.box.min #st,.box.min #bd,[hidden]{display:none !important}
       .dot{width:8px;height:8px;border-radius:50%;background:#888;flex:none}
       .dot.on{background:#16a34a}
       .box:not(.min) .dot{display:none}
@@ -151,7 +151,7 @@
       <div class="hd" id="hd"><span class="dot" id="dot" aria-hidden="true"></span><b>MHRS Takipçi</b><span id="st" role="status" aria-live="polite">durdu</span><button id="tg" type="button" aria-label="Paneli gizle" aria-expanded="true">▶</button></div>
       <div id="bd">
         <div class="row"><label>Başlangıç <input type="date" id="from"></label><label>Bitiş <input type="date" id="to"></label></div>
-        <div class="row"><small>Önümüzdeki:</small><button id="d3" type="button">3 gün</button><button id="d5" type="button">5 gün</button><button id="d7" type="button">7 gün</button></div>
+        <div class="row"><button id="d1" type="button">Yarına kadar</button><button id="d3" type="button">3 gün</button><button id="d5" type="button">5 gün</button><button id="d7" type="button">7 gün</button></div>
         <div class="row"><label>Kontrol aralığı (sn) <input type="number" id="minSec" min="30"> – <input type="number" id="maxSec" min="40"></label></div>
         <div class="row"><button id="pickScope" type="button">Sonuç alanı seç</button><small id="scopeInfo"></small><button id="clrScope" class="clr" type="button" aria-label="Sonuç alanını sıfırla" hidden>×</button></div>
         <div class="row"><button id="pickBtn" type="button">Ara butonu seç</button><small id="btnInfo"></small><button id="clrBtn" class="clr" type="button" aria-label="Ara butonunu sıfırla" hidden>×</button></div>
@@ -604,6 +604,7 @@
   });
 
   const setDays = (n) => { $('from').value = todayISO(); $('to').value = todayISO(n); readCfg(); };
+  $('d1').addEventListener('click', () => setDays(1));
   $('d3').addEventListener('click', () => setDays(3));
   $('d5').addEventListener('click', () => setDays(5));
   $('d7').addEventListener('click', () => setDays(7));
