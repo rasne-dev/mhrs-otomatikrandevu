@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.1.5
+// @version      0.1.6
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -151,7 +151,7 @@
       <div class="hd" id="hd"><span class="dot" id="dot" aria-hidden="true"></span><b>MHRS Takipçi</b><span id="st" role="status" aria-live="polite">durdu</span><button id="tg" type="button" aria-label="Paneli gizle" aria-expanded="true">▶</button></div>
       <div id="bd">
         <div class="row"><label>Başlangıç <input type="date" id="from"></label><label>Bitiş <input type="date" id="to"></label></div>
-        <div class="row"><button id="d7" type="button">Önümüzdeki 7 gün</button></div>
+        <div class="row"><small>Önümüzdeki:</small><button id="d3" type="button">3 gün</button><button id="d5" type="button">5 gün</button><button id="d7" type="button">7 gün</button></div>
         <div class="row"><label>Kontrol aralığı (sn) <input type="number" id="minSec" min="30"> – <input type="number" id="maxSec" min="40"></label></div>
         <div class="row"><button id="pickScope" type="button">Sonuç alanı seç</button><small id="scopeInfo"></small><button id="clrScope" class="clr" type="button" aria-label="Sonuç alanını sıfırla" hidden>×</button></div>
         <div class="row"><button id="pickBtn" type="button">Ara butonu seç</button><small id="btnInfo"></small><button id="clrBtn" class="clr" type="button" aria-label="Ara butonunu sıfırla" hidden>×</button></div>
@@ -357,9 +357,12 @@
   function findSearchButton() {
     if (cfg.searchSel) {
       const el = safeQuery(cfg.searchSel);
-      if (el) return el;
+      return el && isVisible(el) ? el : null;
     }
-    return [...document.querySelectorAll(CLICKABLE)].find((b) => isVisible(b) && /^(randevu\s*ara|ara)$/i.test(labelOf(b))) || null;
+    return [...document.querySelectorAll(CLICKABLE)].find((b) => {
+      if (!isVisible(b) || b.closest('header,nav,.ant-layout-header')) return false;
+      return /^randevu\s*ara$/i.test((b.innerText || b.value || '').trim());
+    }) || null;
   }
 
   // DOM bir süre sakinleşene kadar bekler (sonuçlar yüklensin diye)
@@ -451,7 +454,8 @@
     const backBtn = findBackButton();
     if (backBtn) backBtn.click();
     else window.history.back();
-    await settle(800, 5000);
+    await waitFor(findSearchButton, 4000);
+    await settle(600, 3000);
   }
 
   /* ================= Döngü ================= */
@@ -599,7 +603,10 @@
     log(ok ? 'Telefona test bildirimi gönderildi.' : 'Test bildirimi gönderilemedi; internet bağlantını ve kanal adını kontrol et.');
   });
 
-  $('d7').addEventListener('click', () => { $('from').value = todayISO(); $('to').value = todayISO(7); readCfg(); });
+  const setDays = (n) => { $('from').value = todayISO(); $('to').value = todayISO(n); readCfg(); };
+  $('d3').addEventListener('click', () => setDays(3));
+  $('d5').addEventListener('click', () => setDays(5));
+  $('d7').addEventListener('click', () => setDays(7));
   $('pickScope').addEventListener('click', async () => { const s = await pick('Sonuç alanı'); if (s) { cfg.scopeSel = s; save(); render(); log('Sonuç alanı kaydedildi.'); } });
   $('clrScope').addEventListener('click', () => { cfg.scopeSel = ''; save(); render(); log('Sonuç alanı sıfırlandı (tüm sayfa).'); });
   $('pickBtn').addEventListener('click', async () => { const s = await pick('Ara butonu', true); if (s) { cfg.searchSel = s; save(); render(); log('Ara butonu kaydedildi.'); } });
