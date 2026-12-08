@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.1.7
+// @version      0.1.8
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -437,6 +437,24 @@
     return null;
   }
 
+  // Favori sadece hekim içeriyorsa açılan "Hekimler" seçim penceresindeki ilk hekim/hastane kartını bulur.
+  function findDoctorModalItem() {
+    for (const d of document.querySelectorAll(DIALOG_SEL)) {
+      if (!isVisible(d)) continue;
+      const txt = d.innerText || '';
+      if (!/\bHekimler\b/i.test(txt) || isNoResultText(txt)) continue;
+      const body = d.querySelector('.ant-modal-body, .modal-body') || d;
+      const item = [...body.querySelectorAll('.ant-list-item, .ant-card, [role="button"], li, button, a, div')]
+        .find((el) => {
+          if (!isVisible(el) || el.closest('.ant-modal-close, .ant-modal-header')) return false;
+          const t = (el.innerText || '').trim();
+          return t.length >= 15 && t.length <= 260 && !/^hekimler$/i.test(t) && el.children.length <= 8;
+        });
+      if (item) return item;
+    }
+    return null;
+  }
+
   // Sonuç ekranından Favoriler / arama ekranına dönmek için MHRS geri okunu bulur.
   function findBackButton() {
     const direct = document.querySelector('.ant-page-header-back-button, button[aria-label*="geri" i], button[aria-label*="back" i], [class*="back-btn" i], [class*="backButton" i]');
@@ -449,11 +467,12 @@
     return [...document.querySelectorAll(CLICKABLE)].find((b) => isVisible(b) && /^(geri|←|‹)$/i.test(labelOf(b))) || null;
   }
 
-  async function returnToSearchScreen() {
+  async function returnToSearchScreen(allowHistoryFallback = true) {
     if (findSearchButton()) return;
     const backBtn = findBackButton();
     if (backBtn) backBtn.click();
-    else window.history.back();
+    else if (allowHistoryFallback) window.history.back();
+    else return;
     await waitFor(findSearchButton, 4000);
     await settle(600, 3000);
   }
@@ -525,7 +544,7 @@
         staleModal.okBtn.click();
         await settle(500, 3000);
       }
-      if (!findSearchButton()) await returnToSearchScreen();
+      if (!findSearchButton()) await returnToSearchScreen(false);
       if (!cfg.running) return;
       const btn = findSearchButton();
       if (!btn) {
@@ -536,6 +555,12 @@
       btn.click();
       await settle();
       if (!cfg.running) return;
+      const docItem = findDoctorModalItem();
+      if (docItem) {
+        docItem.click();
+        await settle();
+        if (!cfg.running) return;
+      }
       b = detectBlock();
       if (b) return halt(b);
       const noResModal = findNoResultModal();
