@@ -4,7 +4,7 @@ MHRS'de sürekli gittiğin doktor/klinik için belirlediğin tarih aralığında
 
 > **Uyarı:** Bu proje yalnızca **test ve kişisel takip amaçlıdır**. MHRS'nin kendi alarm sistemi ileri bir tarihte randevu göründüğünde kurulamadığı için, sürekli gittiğiniz kendi doktorunuzda yakın tarihte iptal/boşluk açılırsa haberdar olabilmeniz amacıyla hazırlanmıştır. Toplu veya kötüye kullanıma yönelik değildir; kullanım sorumluluğu kullanıcıya aittir.
 >
-> **Durum: 0.1.4 — gerçek MHRS üzerinde henüz test edilmedi.** Önce "Deneme modu" ile dene.
+> **Durum: 0.1.5 — gerçek MHRS üzerinde henüz test edilmedi.** Önce "Deneme modu" ile dene.
 
 ## Kurulum (Adım Adım Tampermonkey)
 
@@ -14,7 +14,7 @@ MHRS'de sürekli gittiğin doktor/klinik için belirlediğin tarih aralığında
    - Tarayıcıda `chrome://extensions` (Edge'de `edge://extensions`) sayfasını aç.
    - Sağ üstten **Geliştirici modu**nu aç **veya** Tampermonkey → **Ayrıntılar** bölümünden **Kullanıcı betiklerine izin ver (Allow User Scripts)** seçeneğini etkinleştir.
 3. **Betiği yükle (iki yoldan biri):**
-   - **Tek tıkla (önerilen):** GitHub'da [mhrs-otomatikrandevu.user.js](https://raw.githubusercontent.com/rasne-dev/mhrs-otomatikrandevu/main/mhrs-otomatikrandevu.user.js) (veya son [Release](https://github.com/rasne-dev/mhrs-otomatikrandevu/releases)) dosyasını aç; Tampermonkey kurulum ekranı açılınca **Yükle (Install)** butonuna bas.
+   - **Tek tıkla (önerilen):** Son sürüm bağlantısını aç: [mhrs-otomatikrandevu.user.js](https://github.com/rasne-dev/mhrs-otomatikrandevu/releases/latest/download/mhrs-otomatikrandevu.user.js) (veya [Releases](https://github.com/rasne-dev/mhrs-otomatikrandevu/releases) sayfası); Tampermonkey kurulum ekranı açılınca **Yükle / Güncelle** butonuna bas.
    - **Elle:** Tampermonkey simgesi → **Yeni betik oluştur** → varsayılan içeriği silip `mhrs-otomatikrandevu.user.js` içeriğini yapıştır → `Ctrl+S` ile kaydet.
 4. **Doğrula:** `mhrs.gov.tr` adresini açtığında sağ alt köşede **MHRS Takipçi** paneli görünmelidir.
 

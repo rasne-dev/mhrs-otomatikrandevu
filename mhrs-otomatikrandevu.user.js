@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.1.4
+// @version      0.1.5
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -121,8 +121,12 @@
   root.innerHTML = `
     <style>
       .box{position:fixed;right:12px;bottom:12px;width:296px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);overflow-y:auto;z-index:2147483647;font:12px/1.4 system-ui,sans-serif;background:#fff;color:#111;border:1px solid #999;border-radius:8px;box-shadow:0 4px 16px #0004;box-sizing:border-box}
-      .box.min{width:auto;overflow:hidden}
-      .box.min .hd{border-bottom:none}
+      .box.min{right:0;bottom:76px;width:auto;overflow:hidden;border-right:none;border-radius:14px 0 0 14px}
+      .box.min .hd{border-bottom:none;padding:5px 7px;gap:5px;cursor:pointer}
+      .box.min .hd b,.box.min #st{display:none}
+      .dot{width:8px;height:8px;border-radius:50%;background:#888;flex:none}
+      .dot.on{background:#16a34a}
+      .box:not(.min) .dot{display:none}
       .box *{box-sizing:border-box}
       @media (prefers-color-scheme:dark){.box{background:#1d1f23;color:#eee;border-color:#555}input,button{background:#2a2d33;color:#eee;border:1px solid #555;border-radius:4px}button:hover:not(:disabled){background:#353942}}
       .hd{display:flex;gap:6px;align-items:center;padding:6px 8px;border-bottom:1px solid #8884}
@@ -144,7 +148,7 @@
       small{opacity:.8}
     </style>
     <div class="box" id="box" role="region" aria-label="MHRS Randevu Takipçisi">
-      <div class="hd"><b>MHRS Takipçi</b><span id="st" role="status" aria-live="polite">durdu</span><button id="tg" type="button" aria-label="Paneli daralt" aria-expanded="true">–</button></div>
+      <div class="hd" id="hd"><span class="dot" id="dot" aria-hidden="true"></span><b>MHRS Takipçi</b><span id="st" role="status" aria-live="polite">durdu</span><button id="tg" type="button" aria-label="Paneli gizle" aria-expanded="true">▶</button></div>
       <div id="bd">
         <div class="row"><label>Başlangıç <input type="date" id="from"></label><label>Bitiş <input type="date" id="to"></label></div>
         <div class="row"><button id="d7" type="button">Önümüzdeki 7 gün</button></div>
@@ -184,9 +188,9 @@
   function setCollapsed(min) {
     $('bd').hidden = min;
     $('box').classList.toggle('min', min);
-    $('tg').textContent = min ? '+' : '–';
+    $('tg').textContent = min ? '◀' : '▶';
     $('tg').setAttribute('aria-expanded', String(!min));
-    $('tg').setAttribute('aria-label', min ? 'Paneli genişlet' : 'Paneli daralt');
+    $('tg').setAttribute('aria-label', min ? 'Paneli aç' : 'Paneli gizle');
   }
 
   function isLoginScreen() {
@@ -206,6 +210,7 @@
     $('ntfy').value = cfg.ntfyTopic;
     $('testNtfy').disabled = !cfg.ntfyTopic;
     $('go').textContent = cfg.running ? 'Durdur' : 'Başlat';
+    $('dot').classList.toggle('on', cfg.running);
     $('dry').disabled = !cfg.autoBook;
     validateRange();
   }
@@ -600,7 +605,8 @@
   $('pickBtn').addEventListener('click', async () => { const s = await pick('Ara butonu', true); if (s) { cfg.searchSel = s; save(); render(); log('Ara butonu kaydedildi.'); } });
   $('clrBtn').addEventListener('click', () => { cfg.searchSel = ''; save(); render(); log('Ara butonu sıfırlandı (otomatik).'); });
   $('cancel').addEventListener('click', () => { cancelBook = true; });
-  $('tg').addEventListener('click', () => { setCollapsed(!$('bd').hidden); });
+  $('tg').addEventListener('click', (e) => { e.stopPropagation(); setCollapsed(!$('bd').hidden); });
+  $('hd').addEventListener('click', () => { if ($('bd').hidden) setCollapsed(false); });
   setCollapsed(window.innerWidth <= 640 || isLoginScreen());
 
   $('go').addEventListener('click', () => {
