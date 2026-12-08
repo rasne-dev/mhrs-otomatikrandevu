@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.1.9
+// @version      0.2.0
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -82,7 +82,7 @@
 
   /* ================= Ayarlar & durum ================= */
 
-  const DEFAULTS = { from: '', to: '', minSec: 45, maxSec: 120, autoBook: false, dryRun: true, scopeSel: '', searchSel: '', ntfyTopic: '', running: false };
+  const DEFAULTS = { from: '', to: '', minSec: 45, maxSec: 120, autoBook: false, dryRun: true, scopeSel: '', searchSel: '', searchLabel: '', ntfyTopic: '', running: false };
   function normalizeCfg(raw) {
     const c = Object.assign({}, DEFAULTS, raw && typeof raw === 'object' ? raw : {});
     c.minSec = Math.max(30, Number(c.minSec) || DEFAULTS.minSec);
@@ -94,6 +94,7 @@
     c.to = typeof c.to === 'string' ? c.to : '';
     c.scopeSel = typeof c.scopeSel === 'string' ? c.scopeSel : '';
     c.searchSel = typeof c.searchSel === 'string' ? c.searchSel : '';
+    c.searchLabel = typeof c.searchLabel === 'string' ? c.searchLabel : '';
     c.ntfyTopic = typeof c.ntfyTopic === 'string' ? parseNtfyTopic(c.ntfyTopic) : '';
     return c;
   }
@@ -126,6 +127,7 @@
       .box.min .hd b,.box.min #st,.box.min #bd,[hidden]{display:none !important}
       .dot{width:8px;height:8px;border-radius:50%;background:#888;flex:none}
       .dot.on{background:#16a34a}
+      .dot.pick{background:#2563eb}
       .box:not(.min) .dot{display:none}
       .box *{box-sizing:border-box}
       @media (prefers-color-scheme:dark){.box{background:#1d1f23;color:#eee;border-color:#555}input,button{background:#2a2d33;color:#eee;border:1px solid #555;border-radius:4px}button:hover:not(:disabled){background:#353942}}
@@ -171,7 +173,7 @@
     $('log').textContent = logLines.slice(-8).join('\n');
     $('log').scrollTop = 1e9;
   }
-  const setStatus = (t) => { $('st').textContent = t; $('st').title = t; };
+  const setStatus = (t) => { $('st').textContent = t; $('st').title = t; $('hd').title = 'MHRS Takipçi — ' + t; };
   function setErr(msg) {
     $('err').textContent = msg || '';
     $('err').hidden = !msg;
@@ -205,7 +207,7 @@
     $('auto').checked = cfg.autoBook; $('dry').checked = cfg.dryRun;
     $('scopeInfo').textContent = cfg.scopeSel ? 'seçili' : 'tüm sayfa';
     $('clrScope').hidden = !cfg.scopeSel;
-    $('btnInfo').textContent = cfg.searchSel ? 'seçili' : 'otomatik ("Randevu Ara")';
+    $('btnInfo').textContent = cfg.searchSel ? (cfg.searchLabel ? `seçili ("${cfg.searchLabel.slice(0, 18)}")` : 'seçili') : 'otomatik ("Randevu Ara")';
     $('clrBtn').hidden = !cfg.searchSel;
     $('ntfy').value = cfg.ntfyTopic;
     $('testNtfy').disabled = !cfg.ntfyTopic;
@@ -311,6 +313,7 @@
     if (cancelActivePick) cancelActivePick();
     const wasCollapsed = $('bd').hidden;
     setCollapsed(true);
+    $('dot').classList.add('pick');
     setStatus(`${what} seç…`);
     return new Promise((resolve) => {
       let last = null;
@@ -318,18 +321,20 @@
       const finish = (val) => {
         cleanup();
         if (cancelActivePick === cancel) cancelActivePick = null;
+        $('dot').classList.remove('pick');
         setCollapsed(wasCollapsed);
         if (!cfg.running) setStatus('durdu');
         resolve(val);
       };
-      const cancel = () => finish('');
+      const cancel = () => finish(null);
       const over = (e) => { if (e.target === host) return; if (last) last.style.outline = ''; last = targetOf(e.target); last.style.outline = '2px dashed #08f'; };
       const block = (e) => { if (e.target !== host) { e.preventDefault(); e.stopPropagation(); } };
-      const click = (e) => { if (e.target === host) return; block(e); const picked = targetOf(e.target) || last; finish(picked ? cssPath(picked) : ''); };
+      const click = (e) => { if (e.target === host) return; block(e); const picked = targetOf(e.target) || last; finish(picked ? { sel: cssPath(picked), label: labelOf(picked) } : null); };
       const key = (e) => { if (e.key === 'Escape') cancel(); };
       const cleanup = () => {
         if (last) last.style.outline = '';
         document.removeEventListener('mouseover', over, true);
+        document.removeEventListener('pointerdown', block, true);
         document.removeEventListener('mousedown', block, true);
         document.removeEventListener('mouseup', block, true);
         document.removeEventListener('click', click, true);
@@ -337,6 +342,7 @@
       };
       cancelActivePick = cancel;
       document.addEventListener('mouseover', over, true);
+      document.addEventListener('pointerdown', block, true);
       document.addEventListener('mousedown', block, true);
       document.addEventListener('mouseup', block, true);
       document.addEventListener('click', click, true);
@@ -357,7 +363,9 @@
   function findSearchButton() {
     if (cfg.searchSel) {
       const el = safeQuery(cfg.searchSel);
-      return el && isVisible(el) ? el : null;
+      if (!el || !isVisible(el)) return null;
+      if (cfg.searchLabel && labelOf(el).toLocaleLowerCase('tr') !== cfg.searchLabel.toLocaleLowerCase('tr')) return null;
+      return el;
     }
     return [...document.querySelectorAll(CLICKABLE)].find((b) => {
       if (!isVisible(b) || b.closest('header,nav,.ant-layout-header')) return false;
@@ -367,6 +375,7 @@
 
   // DOM bir süre sakinleşene kadar bekler (sonuçlar yüklensin diye)
   function settle(quietMs = 1500, maxMs = 12000) {
+    if (!document.body) return sleep(quietMs);
     return new Promise((resolve) => {
       let t;
       const obs = new MutationObserver(() => { clearTimeout(t); t = setTimeout(done, quietMs); });
@@ -387,7 +396,7 @@
   function detectBlock() {
     if (document.querySelector('iframe[src*="captcha" i], .g-recaptcha, [class*="captcha" i]')) return 'Güvenlik doğrulaması (captcha) göründü';
     if ([...document.querySelectorAll('input[type="password"]')].some(isVisible)) return 'Giriş ekranı göründü (oturum düşmüş olabilir)';
-    const t = document.body.innerText || '';
+    const t = document.body ? document.body.innerText || '' : '';
     if (/robot\s*değil|güvenlik\s*doğrulama/i.test(t)) return 'Güvenlik doğrulaması istendi';
     if (/çok\s*fazla\s*(istek|deneme)|erişiminiz\s*(geçici\s*olarak\s*)?engellen/i.test(t)) return 'Hız sınırı / erişim engeli mesajı';
     if (/oturum(unuz)?\s*(süresi|sonlan|zaman\s*aşım)/i.test(t)) return 'Oturum süresi doldu';
@@ -495,8 +504,7 @@
     cfg.running = false; save();
     clearTimeout(timer); backoff = 1;
     setStatus(reason ? 'durdu: ' + reason : 'durdu');
-    $('ver').textContent = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? 'v' + GM_info.script.version : '';
-  render();
+    render();
   }
 
   function halt(reason) {
@@ -549,23 +557,31 @@
         staleModal.okBtn.click();
         await settle(500, 3000);
       }
-      if (!findSearchButton()) await returnToSearchScreen(false);
-      if (!cfg.running) return;
-      const btn = findSearchButton();
-      if (!btn) {
-        backoff = Math.min(backoff * 2, 8);
-        log('Ara butonu bulunamadı. Favoriler/arama ekranında ol ya da "Ara butonu seç" kullan.');
-        return schedule();
-      }
-      btn.click();
-      await settle();
-      if (!cfg.running) return;
-      const docItem = findDoctorModalItem();
-      if (docItem) {
-        log('Hekimler penceresinde kart seçildi.');
-        docItem.click();
+      const openDoc = findDoctorModalItem();
+      if (openDoc) {
+        log('Açık Hekimler penceresinde kart seçildi.');
+        openDoc.click();
         await settle();
         if (!cfg.running) return;
+      } else {
+        if (!findSearchButton()) await returnToSearchScreen(false);
+        if (!cfg.running) return;
+        const btn = findSearchButton();
+        if (!btn) {
+          backoff = Math.min(backoff * 2, 8);
+          log('Ara butonu bulunamadı. Favoriler/arama ekranında ol ya da "Ara butonu seç" kullan.');
+          return schedule();
+        }
+        btn.click();
+        await settle();
+        if (!cfg.running) return;
+        const docItem = findDoctorModalItem();
+        if (docItem) {
+          log('Hekimler penceresinde kart seçildi.');
+          docItem.click();
+          await settle();
+          if (!cfg.running) return;
+        }
       }
       b = detectBlock();
       if (b) return halt(b);
@@ -577,7 +593,7 @@
         }
         await returnToSearchScreen();
         backoff = 1;
-        log('Randevu bulunamadı (RND4023/boş); önceki ekrana dönüldü.');
+        log('Uygun randevu bulunamadı; önceki ekrana dönüldü.');
         return schedule();
       }
       const scope = getScope();
@@ -629,7 +645,9 @@
   $('testNtfy').addEventListener('click', async () => {
     if (!readCfg() || !cfg.ntfyTopic) return;
     $('testNtfy').disabled = true;
+    $('testNtfy').textContent = 'Gönderiliyor…';
     const ok = await sendNtfy('MHRS Takipçi Test', 'Telefon bildirimi çalışıyor.', { priority: 'default', tags: 'white_check_mark' });
+    $('testNtfy').textContent = 'Test';
     $('testNtfy').disabled = !cfg.ntfyTopic;
     log(ok ? 'Telefona test bildirimi gönderildi.' : 'Test bildirimi gönderilemedi; internet bağlantını ve kanal adını kontrol et.');
   });
@@ -639,10 +657,10 @@
   $('d3').addEventListener('click', () => setDays(3));
   $('d5').addEventListener('click', () => setDays(5));
   $('d7').addEventListener('click', () => setDays(7));
-  $('pickScope').addEventListener('click', async () => { const s = await pick('Sonuç alanı'); if (s) { cfg.scopeSel = s; save(); render(); log('Sonuç alanı kaydedildi.'); } });
+  $('pickScope').addEventListener('click', async () => { const r = await pick('Sonuç alanı'); if (r && r.sel) { cfg.scopeSel = r.sel; save(); render(); log('Sonuç alanı kaydedildi.'); } });
   $('clrScope').addEventListener('click', () => { cfg.scopeSel = ''; save(); render(); log('Sonuç alanı sıfırlandı (tüm sayfa).'); });
-  $('pickBtn').addEventListener('click', async () => { const s = await pick('Ara butonu', true); if (s) { cfg.searchSel = s; save(); render(); log('Ara butonu kaydedildi.'); } });
-  $('clrBtn').addEventListener('click', () => { cfg.searchSel = ''; save(); render(); log('Ara butonu sıfırlandı (otomatik).'); });
+  $('pickBtn').addEventListener('click', async () => { const r = await pick('Ara butonu', true); if (r && r.sel) { cfg.searchSel = r.sel; cfg.searchLabel = r.label || ''; save(); render(); log('Ara butonu kaydedildi.'); } });
+  $('clrBtn').addEventListener('click', () => { cfg.searchSel = ''; cfg.searchLabel = ''; save(); render(); log('Ara butonu sıfırlandı (otomatik).'); });
   $('cancel').addEventListener('click', () => { cancelBook = true; });
   $('tg').addEventListener('click', (e) => { e.stopPropagation(); setCollapsed(!$('bd').hidden); });
   $('hd').addEventListener('click', () => { if ($('bd').hidden) setCollapsed(false); });
