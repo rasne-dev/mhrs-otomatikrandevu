@@ -4,23 +4,30 @@ MHRS'de sürekli gittiğin doktor/klinik için belirlediğin tarih aralığında
 
 > **Uyarı:** Bu proje yalnızca **test ve kişisel takip amaçlıdır**. MHRS'nin kendi alarm sistemi ileri bir tarihte randevu göründüğünde kurulamadığı için, sürekli gittiğiniz kendi doktorunuzda yakın tarihte iptal/boşluk açılırsa haberdar olabilmeniz amacıyla hazırlanmıştır. Toplu veya kötüye kullanıma yönelik değildir; kullanım sorumluluğu kullanıcıya aittir.
 >
-> **Durum: 0.1.8 — gerçek MHRS üzerinde test ediliyor.** Önce "Deneme modu" ile dene.
+> **Durum: 0.1.9 — gerçek MHRS üzerinde test ediliyor.** Önce "Deneme modu" ile dene.
 
 ## Kurulum (Adım Adım Tampermonkey)
 
-1. **Tampermonkey eklentisini kur:**
-   - Chrome / Edge / Brave / Opera için tarayıcı eklenti mağazasından **Tampermonkey** kur.
+### Bilgisayar (Chrome / Edge / Brave / Firefox)
+1. **Tampermonkey eklentisini kur:** Tarayıcı eklenti mağazasından **Tampermonkey** kur.
 2. **Kullanıcı betiklerine izin ver (Chrome / Edge / Brave):**
    - Tarayıcıda `chrome://extensions` (Edge'de `edge://extensions`) sayfasını aç.
    - Sağ üstten **Geliştirici modu**nu aç **veya** Tampermonkey → **Ayrıntılar** bölümünden **Kullanıcı betiklerine izin ver (Allow User Scripts)** seçeneğini etkinleştir.
 3. **Betiği yükle (iki yoldan biri):**
    - **Tek tıkla (önerilen):** Son sürüm bağlantısını aç: [mhrs-otomatikrandevu.user.js](https://github.com/rasne-dev/mhrs-otomatikrandevu/releases/latest/download/mhrs-otomatikrandevu.user.js) (veya [Releases](https://github.com/rasne-dev/mhrs-otomatikrandevu/releases) sayfası); Tampermonkey kurulum ekranı açılınca **Yükle / Güncelle** butonuna bas.
    - **Elle:** Tampermonkey simgesi → **Yeni betik oluştur** → varsayılan içeriği silip `mhrs-otomatikrandevu.user.js` içeriğini yapıştır → `Ctrl+S` ile kaydet.
-4. **Doğrula:** `mhrs.gov.tr` adresini açtığında sağ alt köşede **MHRS Takipçi** paneli görünmelidir.
+4. **Doğrula:** `mhrs.gov.tr` adresini açtığında (veya güncellediysen sekmeyi yenilediğinde) sağ kenarda **MHRS Takipçi** görünmelidir.
+
+### Telefon (Android — Firefox)
+> Android Chrome ve Brave eklenti desteklemez; **Firefox** (veya Microsoft Edge) gerekir.
+1. Google Play Store'dan **Firefox** kur.
+2. Firefox `⋮` menü → **Eklentiler** → **Tampermonkey** kur.
+3. Firefox içinde şu linki açıp **Yükle / Güncelle** de: [mhrs-otomatikrandevu.user.js](https://github.com/rasne-dev/mhrs-otomatikrandevu/releases/latest/download/mhrs-otomatikrandevu.user.js)
+4. `mhrs.gov.tr`'ye gir. Panel mobilde sağ kenarda küçük bir **`● ◀`** kulakçığı olarak başlar; tek dokunuşla açıp `▶` ile tekrar gizleyebilirsin. *(Not: Telefonda arka planda sekmeler uyutulduğu için takip sırasında ekran ve Firefox açık kalmalıdır.)*
 
 ## Önerilen Ayarlar ve Kullanım
 
-1. `mhrs.gov.tr`'ye kendin giriş yap. **En sorunsuz yöntem:** Takip etmek istediğin doktoru/kliniği MHRS'de **Favoriler**'e ekle, **Favoriler** ekranını aç ve paneldeki **"Ara butonu seç"** ile takip etmek istediğin kartın mavi **"Randevu Al"** butonunu işaretle. (Randevu bulunamadığında açılan *"bulunamamıştır / RND4023"* penceresini script kendisi **"Tamam"** deyip kapatır ve geri okuna basarak Favoriler ekranına döner. Normal "Randevu Ara" formunda da çalışabilir, ancak geri dönüldüğünde MHRS filtreleri sıfırlarsa sonraki kontrollerde tekrar arama yapamaz; bu yüzden **Favoriler** önerilir.)
+1. `mhrs.gov.tr`'ye kendin giriş yap. **En sorunsuz yöntem:** Takip etmek istediğin doktoru/kliniği MHRS'de **Favoriler**'e ekle, **Favoriler** ekranını aç ve paneldeki **"Ara butonu seç"** ile takip etmek istediğin kartın mavi **"Randevu Al"** butonunu işaretle. (Yalnızca doktor favorisinde açılan **"Hekimler"** seçim penceresini ve randevu bulunamadığında açılan *"bulunamamıştır / RND4023"* penceresini script kendisi geçer/kapatır ve geri okuna basarak Favoriler ekranına döner. Normal "Randevu Ara" formunda da çalışabilir, ancak geri dönüldüğünde MHRS filtreleri sıfırlarsa sonraki kontrollerde tekrar arama yapamaz; bu yüzden **Favoriler** önerilir.)
 2. **Başlangıç / Bitiş tarihi:** Randevu aradığın aralığı seç (**Yarına kadar**, **3 gün**, **5 gün**, **7 gün** kısayolları var).
 3. **Kontrol aralığı (sn):** Alt sınır `30` sn'dir. Hesap kısıtlaması yaşamamak için varsayılan **45 – 120 sn** aralığında bırakman önerilir.
 4. **Sonuç alanı seç / Ara butonu seç:** Gerekirse tıklayıp sayfadaki ilgili alanı/butonu işaretle. Yanlış seçersen yanındaki `×` butonuyla varsayılana döndürebilirsin.

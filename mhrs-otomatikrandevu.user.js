@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.1.8
+// @version      0.1.9
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -148,7 +148,7 @@
       small{opacity:.8}
     </style>
     <div class="box" id="box" role="region" aria-label="MHRS Randevu Takipçisi">
-      <div class="hd" id="hd"><span class="dot" id="dot" aria-hidden="true"></span><b>MHRS Takipçi</b><span id="st" role="status" aria-live="polite">durdu</span><button id="tg" type="button" aria-label="Paneli gizle" aria-expanded="true">▶</button></div>
+      <div class="hd" id="hd"><span class="dot" id="dot" aria-hidden="true"></span><b>MHRS Takipçi <small id="ver"></small></b><span id="st" role="status" aria-live="polite">durdu</span><button id="tg" type="button" aria-label="Paneli gizle" aria-expanded="true">▶</button></div>
       <div id="bd">
         <div class="row"><label>Başlangıç <input type="date" id="from"></label><label>Bitiş <input type="date" id="to"></label></div>
         <div class="row"><button id="d1" type="button">Yarına kadar</button><button id="d3" type="button">3 gün</button><button id="d5" type="button">5 gün</button><button id="d7" type="button">7 gün</button></div>
@@ -437,20 +437,24 @@
     return null;
   }
 
-  // Favori sadece hekim içeriyorsa açılan "Hekimler" seçim penceresindeki ilk hekim/hastane kartını bulur.
+  // Favori sadece hekim içeriyorsa açılan "Hekimler" seçim penceresindeki tıklanabilir hekim/hastane kartını bulur.
   function findDoctorModalItem() {
     for (const d of document.querySelectorAll(DIALOG_SEL)) {
       if (!isVisible(d)) continue;
       const txt = d.innerText || '';
       if (!/\bHekimler\b/i.test(txt) || isNoResultText(txt)) continue;
       const body = d.querySelector('.ant-modal-body, .modal-body') || d;
-      const item = [...body.querySelectorAll('.ant-list-item, .ant-card, [role="button"], li, button, a, div')]
-        .find((el) => {
-          if (!isVisible(el) || el.closest('.ant-modal-close, .ant-modal-header')) return false;
-          const t = (el.innerText || '').trim();
-          return t.length >= 15 && t.length <= 260 && !/^hekimler$/i.test(t) && el.children.length <= 8;
-        });
-      if (item) return item;
+      const ok = (el) => {
+        if (!isVisible(el) || el.closest('.ant-modal-close, .ant-modal-header')) return false;
+        const t = (el.innerText || '').trim();
+        return t.length >= 15 && t.length <= 320 && !/^hekimler$/i.test(t);
+      };
+      const direct = [...body.querySelectorAll('.ant-list-item, .ant-card, [role="button"], li, button, a, tr')].find(ok);
+      if (direct) return direct;
+      const pointer = [...body.querySelectorAll('div')].reverse().find((el) => ok(el) && getComputedStyle(el).cursor === 'pointer');
+      if (pointer) return pointer;
+      const deepest = [...body.querySelectorAll('div')].reverse().find((el) => ok(el) && el.children.length <= 6);
+      if (deepest) return deepest;
     }
     return null;
   }
@@ -491,7 +495,8 @@
     cfg.running = false; save();
     clearTimeout(timer); backoff = 1;
     setStatus(reason ? 'durdu: ' + reason : 'durdu');
-    render();
+    $('ver').textContent = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? 'v' + GM_info.script.version : '';
+  render();
   }
 
   function halt(reason) {
@@ -557,6 +562,7 @@
       if (!cfg.running) return;
       const docItem = findDoctorModalItem();
       if (docItem) {
+        log('Hekimler penceresinde kart seçildi.');
         docItem.click();
         await settle();
         if (!cfg.running) return;
@@ -658,6 +664,7 @@
     if (cfg.running && !busy) setStatus(`çalışıyor · sonraki ${Math.max(0, Math.round((nextAt - Date.now()) / 1000))} sn`);
   }, 1000);
 
+  $('ver').textContent = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? 'v' + GM_info.script.version : '';
   render();
   log('Hazır. En sorunsuz yöntem: Favoriler ekranında "Ara butonu seç" ile ilgili "Randevu Al" butonunu seç, sonra Başlat.');
   if (cfg.running) { log('Sayfa yenilendi, takip devam ediyor.'); schedule(true); }
