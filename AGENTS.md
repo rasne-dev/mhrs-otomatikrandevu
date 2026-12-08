@@ -13,7 +13,7 @@ Tampermonkey userscript: MHRS'de kullanıcının seçtiği doktor/klinik için t
 ## Kurallar
 - Kullanıcı kimlik bilgisine (TC/şifre) dokunma, loglama, saklama.
 - Captcha/güvenlik doğrulamasını aşmaya çalışma; algılayınca dur ve bildir.
-- Otomatik alma varsayılan kapalı, deneme modu varsayılan açık kalmalı.
+- Otomatik alma varsayılan kapalı kalmalı (kapalıyken sadece bildirim + alarm verir).
 - Kontrol aralığı alt sınırı 30 sn; sabit aralık kullanma (jitter + backoff).
 - Dış servise veri gönderen özellik (ör. ntfy/Telegram) eklemeden önce kullanıcıya sor.
 - Yeni davranış/ayar eklenirse `@version` artır (Tampermonkey yalnızca artışta günceller).

@@ -37,10 +37,12 @@ public final class WebHolder {
     private static WebView webView;
     private static MutableContextWrapper webCtx;
     private static volatile boolean trackingActive = false;
+    private static volatile boolean workScheduleEnabled = false;
     private static String cachedScript = null;
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
     private static final ExecutorService netExec = Executors.newSingleThreadExecutor();
     private static Runnable pendingTick = null;
+    private static Runnable pendingScheduleCheck = null;
     private static String lastNotifText = "";
     private static WeakReference<MainActivity> hostActivityRef = new WeakReference<>(null);
 
@@ -65,6 +67,30 @@ public final class WebHolder {
             mainHandler.removeCallbacks(pendingTick);
             pendingTick = null;
         }
+    }
+
+    private static void updateWorkScheduleLoop() {
+        if (pendingScheduleCheck != null) {
+            mainHandler.removeCallbacks(pendingScheduleCheck);
+            pendingScheduleCheck = null;
+        }
+        if (!workScheduleEnabled) return;
+        pendingScheduleCheck = new Runnable() {
+            @Override
+            public void run() {
+                if (!workScheduleEnabled) {
+                    pendingScheduleCheck = null;
+                    return;
+                }
+                if (webView != null) {
+                    webView.onResume();
+                    webView.resumeTimers();
+                    webView.evaluateJavascript("window.__mhrsCheckSchedule && window.__mhrsCheckSchedule();", null);
+                }
+                mainHandler.postDelayed(this, 60_000L);
+            }
+        };
+        mainHandler.postDelayed(pendingScheduleCheck, 60_000L);
     }
 
     public static void setActivityContext(Context activityCtx) {
@@ -274,6 +300,12 @@ public final class WebHolder {
                 };
                 mainHandler.postDelayed(pendingTick, safeDelay);
             });
+        }
+
+        @JavascriptInterface
+        public void setWorkSchedule(boolean enabled) {
+            workScheduleEnabled = enabled;
+            mainHandler.post(WebHolder::updateWorkScheduleLoop);
         }
 
         @JavascriptInterface

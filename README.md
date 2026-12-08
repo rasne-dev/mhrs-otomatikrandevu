@@ -4,7 +4,7 @@ MHRS'de sürekli gittiğin doktor/klinik için belirlediğin tarih aralığında
 
 > **Uyarı:** Bu proje yalnızca **test ve kişisel takip amaçlıdır**. MHRS'nin kendi alarm sistemi ileri bir tarihte randevu göründüğünde kurulamadığı için, sürekli gittiğiniz kendi doktorunuzda yakın tarihte iptal/boşluk açılırsa haberdar olabilmeniz amacıyla hazırlanmıştır. Toplu veya kötüye kullanıma yönelik değildir; kullanım sorumluluğu kullanıcıya aittir.
 >
-> **Durum: 0.2.9 — gerçek MHRS üzerinde test ediliyor.** Önce "Deneme modu" ile dene.
+> **Durum: 0.2.9 — gerçek MHRS üzerinde test ediliyor.** İlk kullanımda "Otomatik al" kapalıyken denemen önerilir.
 
 ## Kurulum (Adım Adım Tampermonkey)
 
@@ -40,14 +40,15 @@ Firefox veya Tampermonkey kurmadan doğrudan Android uygulaması olarak kullanab
    - **Genel Arama (tek bölüm/doktor):** Filtreleri seçip takip listesi boşken doğrudan **▶ Takibi Başlat** diyebilirsin (otomatik `"Randevu Ara"` butonunu bulur ve geri dönünce filtreler korunur).
    - Yalnızca doktor favorisinde açılan **"Hekimler"** seçim penceresini, **"Alternatif Hastaneler" (`RND4003`)** bilgi penceresini ve *"bulunamamıştır" (`RND4023`)* penceresini script kendisi geçer/kapatır.
 2. **Tarih Aralığı:** Randevu aradığın başlangıç–bitiş tarihini seç (**Yarına kadar**, **3 gün**, **5 gün**, **7 gün** kısayolları var).
-3. **Otomatik al & Deneme modu:**
-   - Sadece bildirim almak için **Otomatik al** kapalı kalsın (önerilen).
-   - Otomatik almayı deneyeceksen önce **Deneme modu** açıkken test et. Gerçek modda **Bekle (sn)** süresi ayarlanabilir (`0–15 sn`, varsayılan `2 sn`).
+3. **Otomatik al (deneysel / test aşamasında):**
+   - **Kapalıyken (varsayılan):** Sadece bildirim + sesli alarm verir.
+   - **Açıkken:** Uygun boşluk bulduğunda `Bekle (sn)` (`0–15 sn`, varsayılan `2 sn`) kadar bekleyip randevuyu almayı dener *(deneysel özellik — sonucu MHRS'de "Randevularım"dan kontrol et)*.
    - Randevu o saniyede başkası tarafından kapılıp uzak tarihe düşerse takip durmaz, otomatik devam eder; *"mevcut randevunuzu iptal edip almak istiyor musunuz?"* sorusu çıkarsa eski randevunu silmemek için durup sesli uyarı verir.
 4. **Gelişmiş Ayarlar (isteğe bağlı, açılır-kapanır):**
    - **Randevu saati:** Sadece belirli saat aralığındaki randevuları filtreler.
-   - **Çalışma saati:** Sadece belirli saatler arasında kontrol yapar (`19:00–09:00` gece kısayolu var, boş bırakılırsa 7/24).
+   - **Zamanlayıcı (Baş./Bit.):** Belirlenen saat aralığında (`19:00–09:00` kısayolu var) 30 dk önce hatırlatma bildirimi gönderir, başlangıç saatinde otomatik başlatır (zaten açıksa ellemez) ve bitiş saatinde otomatik durdurur. Elle başlat/durdur her zaman bağımsız çalışır. *(Android uygulamada zamanlayıcının tetiklenmesi için uygulamanın arka planda açık kalması gerekir.)*
    - **Kontrol aralığı (sn):** Alt sınır `30` sn'dir; hesap güvenliği ve pil için **45–120 sn** (uzun takipte **90–180 sn**) önerilir.
+   - **Günlük limit:** Varsayılan **300 kontrol/gün**; dolunca gece yarısına kadar bekleyip ertesi gün otomatik sıfırlanır (`0` girilirse sınırsız).
    - **Sonuç alanı seç / `ntfy` kanalı:** İsteğe bağlı alan daraltma ve uzaktan telefon bildirimi.
 5. **▶ Takibi Başlat:** Tarayıcı bildirim izni sorulursa **İzin ver** de. Uygun randevu açıldığında bildirim + sesli alarm gelir.
 

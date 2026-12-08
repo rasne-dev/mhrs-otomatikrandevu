@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.2.9
+// @version      0.3.0
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -113,16 +113,17 @@
     return raw.length > 28 ? raw.slice(0, 27) + '…' : raw;
   }
 
+  function parseHM(hm) {
+    const m = /^(\d{2}):(\d{2})$/.exec(hm || '');
+    return m ? (+m[1] * 60 + +m[2]) : null;
+  }
+
   // Çalışma saati penceresi (gece yarısını geçen 19:50–09:00 gibi aralıkları destekler).
   // Pencere içindeyse 0, dışındaysa başlangıca kalan ms döner.
   function msUntilWorkWindow(workFrom, workTo, now = new Date()) {
     if (!workFrom || !workTo || workFrom === workTo) return 0;
-    const toMin = (hm) => {
-      const m = /^(\d{2}):(\d{2})$/.exec(hm);
-      return m ? (+m[1] * 60 + +m[2]) : null;
-    };
-    const start = toMin(workFrom);
-    const end = toMin(workTo);
+    const start = parseHM(workFrom);
+    const end = parseHM(workTo);
     if (start === null || end === null) return 0;
     const curMin = now.getHours() * 60 + now.getMinutes();
     const curSec = now.getSeconds();
@@ -133,20 +134,88 @@
     return Math.max(1000, diffMin * 60 * 1000 - curSec * 1000);
   }
 
+  // Zamanlayıcı durumu: 30 dk ön uyarı, otomatik başlangıç ve bitiş tetiklemeleri için saf hesaplama.
+  function workScheduleState(workFrom, workTo, now = new Date()) {
+    const start = parseHM(workFrom);
+    const end = parseHM(workTo);
+    if (start === null || end === null || start === end) {
+      return { enabled: false, inside: false, preWarn: false, cycleKey: '', lastEndedKey: '', msUntilStart: 0, msSinceStart: -1, msSinceEnd: -1 };
+    }
+    const overnight = start > end;
+    const curSecOfDay = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+    const startSec = start * 60;
+    const endSec = end * 60;
+    const inside = overnight
+      ? (curSecOfDay >= startSec || curSecOfDay < endSec)
+      : (curSecOfDay >= startSec && curSecOfDay < endSec);
+
+    const tag = `${workFrom}-${workTo}`;
+    let cycleKey = '';
+    let lastEndedKey = '';
+    let msUntilStart = 0;
+    let msSinceStart = -1;
+    let msSinceEnd = -1;
+
+    if (inside) {
+      const startDayOffset = overnight && curSecOfDay < endSec ? -1 : 0;
+      cycleKey = `${todayISO(startDayOffset, now)}|${tag}`;
+      const elapsedSec = curSecOfDay >= startSec
+        ? (curSecOfDay - startSec)
+        : (24 * 3600 - startSec + curSecOfDay);
+      msSinceStart = elapsedSec * 1000;
+    } else {
+      const nextStartDayOffset = curSecOfDay < startSec ? 0 : 1;
+      cycleKey = `${todayISO(nextStartDayOffset, now)}|${tag}`;
+      const waitSec = curSecOfDay < startSec
+        ? (startSec - curSecOfDay)
+        : (24 * 3600 - curSecOfDay + startSec);
+      msUntilStart = Math.max(1000, waitSec * 1000);
+
+      const endPassedToday = curSecOfDay >= endSec;
+      const sinceEndSec = endPassedToday
+        ? (curSecOfDay - endSec)
+        : (24 * 3600 - endSec + curSecOfDay);
+      msSinceEnd = sinceEndSec * 1000;
+      const endedStartOffset = overnight
+        ? (endPassedToday ? -1 : -2)
+        : (endPassedToday ? 0 : -1);
+      lastEndedKey = `${todayISO(endedStartOffset, now)}|${tag}`;
+    }
+
+    const preWarn = !inside && msUntilStart > 0 && msUntilStart <= 30 * 60 * 1000;
+    return { enabled: true, inside, preWarn, cycleKey, lastEndedKey, msUntilStart, msSinceStart, msSinceEnd };
+  }
+
+  // Günlük kontrol limiti durumu (limit=0 ise sınırsız; gün değişince otomatik sıfırlanır).
+  function dailyQuotaState(count, date, limit, now = new Date()) {
+    const today = todayISO(0, now);
+    const used = date === today ? Math.max(0, Math.floor(Number(count) || 0)) : 0;
+    const lim = Math.max(0, Math.floor(Number(limit) || 0));
+    const reached = lim > 0 && used >= lim;
+    let msUntilMidnight = 0;
+    if (reached) {
+      const nextDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 5);
+      msUntilMidnight = Math.max(1000, nextDay.getTime() - now.getTime());
+    }
+    return { today, used, limit: lim, reached, msUntilMidnight };
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, extractCardSignature, nextTargetIndex, targetDisplayName, msUntilWorkWindow };
+    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, extractCardSignature, nextTargetIndex, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState };
     return;
   }
 
   /* ================= Ayarlar & durum ================= */
 
-  const DEFAULTS = { from: '', to: '', timeFrom: '', timeTo: '', workFrom: '', workTo: '', minSec: 45, maxSec: 120, autoBook: false, dryRun: true, bookDelaySec: 2, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], ntfyTopic: '', running: false };
+  const DEFAULTS = { from: '', to: '', timeFrom: '', timeTo: '', workFrom: '', workTo: '', lastWorkWarn: '', lastWorkStart: '', lastWorkStop: '', minSec: 45, maxSec: 120, dailyLimit: 300, dailyCount: 0, dailyDate: '', autoBook: false, bookDelaySec: 2, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], ntfyTopic: '', running: false };
   function normalizeCfg(raw) {
     const c = Object.assign({}, DEFAULTS, raw && typeof raw === 'object' ? raw : {});
     c.minSec = Math.max(30, Number(c.minSec) || DEFAULTS.minSec);
     c.maxSec = Math.max(c.minSec + 10, Number(c.maxSec) || DEFAULTS.maxSec);
+    c.dailyLimit = Number.isFinite(Number(c.dailyLimit)) ? Math.max(0, Math.min(2000, Math.round(Number(c.dailyLimit)))) : DEFAULTS.dailyLimit;
+    c.dailyCount = Math.max(0, Math.floor(Number(c.dailyCount) || 0));
+    c.dailyDate = typeof c.dailyDate === 'string' ? c.dailyDate : '';
     c.autoBook = !!c.autoBook;
-    c.dryRun = c.dryRun !== false;
     c.bookDelaySec = Number.isFinite(Number(c.bookDelaySec)) ? Math.max(0, Math.min(15, Math.round(Number(c.bookDelaySec)))) : DEFAULTS.bookDelaySec;
     c.running = !!c.running;
     c.from = typeof c.from === 'string' ? c.from : '';
@@ -155,6 +224,9 @@
     c.timeTo = typeof c.timeTo === 'string' ? c.timeTo : '';
     c.workFrom = typeof c.workFrom === 'string' ? c.workFrom : '';
     c.workTo = typeof c.workTo === 'string' ? c.workTo : '';
+    c.lastWorkWarn = typeof c.lastWorkWarn === 'string' ? c.lastWorkWarn : '';
+    c.lastWorkStart = typeof c.lastWorkStart === 'string' ? c.lastWorkStart : '';
+    c.lastWorkStop = typeof c.lastWorkStop === 'string' ? c.lastWorkStop : '';
     c.scopeSel = typeof c.scopeSel === 'string' ? c.scopeSel : '';
     c.searchSel = typeof c.searchSel === 'string' ? c.searchSel : '';
     c.searchLabel = typeof c.searchLabel === 'string' ? c.searchLabel : '';
@@ -281,10 +353,10 @@
         </div>
         <div class="card">
           <div class="row between">
-            <label><input type="checkbox" id="auto"> <b>Otomatik al</b></label>
+            <label><input type="checkbox" id="auto"> <b>Otomatik al</b> <small>(deneysel)</small></label>
             <label><small>Bekle (sn)</small> <input type="number" id="bookDelay" min="0" max="15"></label>
           </div>
-          <label><input type="checkbox" id="dry"> Deneme modu (tıklama yapma)</label>
+          <small>Kapalıyken sadece bildirim + alarm verir. Otomatik alma test aşamasındadır; sonucu "Randevularım"dan kontrol et.</small>
         </div>
         <details class="card adv">
           <summary id="advSum">Gelişmiş Ayarlar (Saat, Sıklık, Bildirim)</summary>
@@ -294,11 +366,13 @@
               <label class="field">Randevu Saati (Bit.)<input type="time" id="timeTo"></label>
             </div>
             <div class="grid2">
-              <label class="field">Çalışma (Baş.)<input type="time" id="workFrom"></label>
-              <label class="field">Çalışma (Bit.)<input type="time" id="workTo"></label>
+              <label class="field">Zamanlayıcı (Baş.)<input type="time" id="workFrom"></label>
+              <label class="field">Zamanlayıcı (Bit.)<input type="time" id="workTo"></label>
             </div>
-            <div class="row"><button id="wNight" type="button">19:00–09:00</button><button id="clrWork" class="clr" type="button" aria-label="Çalışma saatini temizle" hidden>7/24 Yap ×</button></div>
+            <div class="row"><button id="wNight" type="button">19:00–09:00</button><button id="clrWork" class="clr" type="button" aria-label="Zamanlayıcıyı kapat" hidden>Kapat ×</button></div>
+            <small>Ayarlıysa 30 dk önce uyarır; başlangıçta otomatik başlatır, bitişte durdurur. Elle açıp kapatma her zaman çalışır.</small>
             <div class="row between"><small>Kontrol aralığı (sn)</small><span class="row"><input type="number" id="minSec" min="30"> – <input type="number" id="maxSec" min="40"></span></div>
+            <div class="row between"><small>Günlük limit (0=yok)</small><span class="row"><small id="dailyInfo"></small><input type="number" id="dailyLimit" min="0" max="2000"></span></div>
             <div class="row between"><button id="pickScope" type="button">Sonuç alanı seç</button><span class="row"><small id="scopeInfo"></small><button id="clrScope" class="clr" type="button" aria-label="Sonuç alanını sıfırla" hidden>×</button></span></div>
             <div class="row"><label class="grow"><small>ntfy</small> <input type="text" id="ntfy" placeholder="ör. mhrs-gizli-8x4k" autocomplete="off" spellcheck="false"></label><button id="testNtfy" type="button">Test</button></div>
           </div>
@@ -361,9 +435,12 @@
     $('workFrom').value = cfg.workFrom; $('workTo').value = cfg.workTo;
     $('clrWork').hidden = !(cfg.workFrom || cfg.workTo);
     $('minSec').value = cfg.minSec; $('maxSec').value = cfg.maxSec;
-    $('auto').checked = cfg.autoBook; $('dry').checked = cfg.dryRun;
+    const dq = dailyQuotaState(cfg.dailyCount, cfg.dailyDate, cfg.dailyLimit);
+    $('dailyLimit').value = cfg.dailyLimit;
+    $('dailyInfo').textContent = cfg.dailyLimit > 0 ? `${dq.used}/${cfg.dailyLimit}` : `${dq.used} bugün`;
+    $('auto').checked = cfg.autoBook;
     $('bookDelay').value = cfg.bookDelaySec;
-    $('bookDelay').disabled = !cfg.autoBook || cfg.dryRun;
+    $('bookDelay').disabled = !cfg.autoBook;
     $('scopeInfo').textContent = cfg.scopeSel ? 'seçili' : 'tüm sayfa';
     $('clrScope').hidden = !cfg.scopeSel;
     $('btnInfo').textContent = cfg.targets.length ? `${cfg.targets.length} favori seçili` : 'otomatik ("Randevu Ara")';
@@ -401,10 +478,10 @@
     $('go').textContent = cfg.running ? '■ Takibi Durdur' : '▶ Takibi Başlat';
     $('go').classList.toggle('stop', cfg.running);
     $('dot').classList.toggle('on', cfg.running);
-    $('dry').disabled = !cfg.autoBook;
     const advTags = [];
     if (cfg.timeFrom || cfg.timeTo) advTags.push(`Saat ${cfg.timeFrom || '00:00'}–${cfg.timeTo || '23:59'}`);
-    if (cfg.workFrom && cfg.workTo) advTags.push(`Çalışma ${cfg.workFrom}–${cfg.workTo}`);
+    if (cfg.workFrom && cfg.workTo && cfg.workFrom !== cfg.workTo) advTags.push(`Zamanlayıcı ${cfg.workFrom}–${cfg.workTo}`);
+    if (cfg.dailyLimit > 0) advTags.push(`${dq.used}/${cfg.dailyLimit}`);
     if (cfg.ntfyTopic) advTags.push('ntfy');
     if (cfg.scopeSel) advTags.push('Alan');
     $('advSum').textContent = advTags.length ? `Gelişmiş Ayarlar (${advTags.join(' · ')})` : 'Gelişmiş Ayarlar (Saat, Sıklık, Bildirim)';
@@ -761,16 +838,24 @@
 
   /* ================= Döngü ================= */
 
+  function bumpDailyCount() {
+    const dq = dailyQuotaState(cfg.dailyCount, cfg.dailyDate, cfg.dailyLimit);
+    cfg.dailyDate = dq.today;
+    cfg.dailyCount = dq.used + 1;
+    save();
+    render();
+  }
+
   function schedule(first, summary) {
     clearTimeout(timer);
     if (!cfg.running) return;
-    const waitWin = msUntilWorkWindow(cfg.workFrom, cfg.workTo);
-    const delay = waitWin > 0
-      ? Math.min(waitWin, 10 * 60 * 1000)
+    const dq = dailyQuotaState(cfg.dailyCount, cfg.dailyDate, cfg.dailyLimit);
+    const delay = dq.reached
+      ? Math.min(dq.msUntilMidnight, 10 * 60 * 1000)
       : Math.min(first ? 4000 : randInt(cfg.minSec, cfg.maxSec) * 1000 * backoff, 15 * 60 * 1000);
     nextAt = Date.now() + delay;
-    if (waitWin > 0) {
-      setStatus(`beklemede (${cfg.workFrom}–${cfg.workTo})`);
+    if (dq.reached) {
+      setStatus(`günlük limit doldu (${dq.used}/${dq.limit})`);
     } else if (summary) {
       pushNativeStatus(`${summary} · Sonraki ~${fmtHM(nextAt)}`);
     } else if (first) {
@@ -843,7 +928,6 @@
     if (!el) { log('Slot elemanı bulunamadı; MHRS’de elle al.'); return 'slot bulunamadı'; }
     if (el.scrollIntoView) el.scrollIntoView({ block: 'center' });
     el.style.outline = '3px solid #e11';
-    if (cfg.dryRun) { log('DENEME: tıklanacak eleman → ' + (labelOf(el) || el.tagName).slice(0, 40)); return 'deneme tamamlandı'; }
     cancelBook = false;
     if (cfg.bookDelaySec > 0) {
       $('cancel').hidden = false;
@@ -939,7 +1023,13 @@
 
   async function cycle() {
     if (!cfg.running || busy) return;
-    if (msUntilWorkWindow(cfg.workFrom, cfg.workTo) > 0) return schedule(false);
+    const dq = dailyQuotaState(cfg.dailyCount, cfg.dailyDate, cfg.dailyLimit);
+    if (dq.reached) {
+      if (!$('st').textContent.includes('günlük limit')) {
+        log(`Günlük kontrol limitine ulaşıldı (${dq.used}/${dq.limit}); yarın 00:00'da devam edilecek.`);
+      }
+      return schedule(false);
+    }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       if (!waitingOffline) {
         waitingOffline = true;
@@ -983,6 +1073,7 @@
           return schedule();
         }
         btn.click();
+        bumpDailyCount();
         await waitFor(() => findDoctorModalItem() || findNoResultModal() || !findSearchButton(activeTarget), 4500);
         await settle();
         if (!cfg.running) return;
@@ -1052,13 +1143,21 @@
 
   /* ================= Olaylar ================= */
 
+  const syncNativeSchedule = () => {
+    if (window.AndroidBridge && window.AndroidBridge.setWorkSchedule) {
+      try { window.AndroidBridge.setWorkSchedule(workScheduleState(cfg.workFrom, cfg.workTo).enabled); } catch (e) { /* yoksay */ }
+    }
+  };
+
   const readCfg = () => {
     cfg.from = $('from').value; cfg.to = $('to').value;
     cfg.timeFrom = $('timeFrom').value; cfg.timeTo = $('timeTo').value;
     cfg.workFrom = $('workFrom').value; cfg.workTo = $('workTo').value;
     cfg.minSec = Math.max(30, +$('minSec').value || DEFAULTS.minSec);
     cfg.maxSec = Math.max(cfg.minSec + 10, +$('maxSec').value || DEFAULTS.maxSec);
-    cfg.autoBook = $('auto').checked; cfg.dryRun = $('dry').checked;
+    const rawDaily = $('dailyLimit').value;
+    cfg.dailyLimit = rawDaily === '' ? DEFAULTS.dailyLimit : Math.max(0, Math.min(2000, Math.round(Number(rawDaily) || 0)));
+    cfg.autoBook = $('auto').checked;
     const rawDelay = $('bookDelay').value;
     cfg.bookDelaySec = rawDelay === '' ? DEFAULTS.bookDelaySec : Math.max(0, Math.min(15, Math.round(Number(rawDelay) || 0)));
     const rawNtfy = $('ntfy').value.trim();
@@ -1068,12 +1167,12 @@
       return false;
     }
     cfg.ntfyTopic = parsedNtfy;
-    save(); render();
+    save(); render(); syncNativeSchedule();
     return true;
   };
-  ['from', 'to', 'timeFrom', 'timeTo', 'workFrom', 'workTo', 'minSec', 'maxSec', 'auto', 'dry', 'bookDelay', 'ntfy'].forEach((id) => $(id).addEventListener('change', readCfg));
-  $('wNight').addEventListener('click', () => { $('workFrom').value = '19:00'; $('workTo').value = '09:00'; readCfg(); });
-  $('clrWork').addEventListener('click', () => { $('workFrom').value = ''; $('workTo').value = ''; readCfg(); log('Çalışma saati temizlendi (7/24 aktif).'); });
+  ['from', 'to', 'timeFrom', 'timeTo', 'workFrom', 'workTo', 'minSec', 'maxSec', 'dailyLimit', 'auto', 'bookDelay', 'ntfy'].forEach((id) => $(id).addEventListener('change', readCfg));
+  $('wNight').addEventListener('click', () => { $('workFrom').value = '19:00'; $('workTo').value = '09:00'; readCfg(); log('Zamanlayıcı ayarlandı: 19:00–09:00.'); });
+  $('clrWork').addEventListener('click', () => { $('workFrom').value = ''; $('workTo').value = ''; readCfg(); log('Zamanlayıcı kapatıldı.'); });
   $('ntfy').addEventListener('input', () => { $('testNtfy').disabled = !parseNtfyTopic($('ntfy').value); });
   $('testNtfy').addEventListener('click', async () => {
     if (!readCfg() || !cfg.ntfyTopic) return;
@@ -1115,19 +1214,72 @@
   $('hd').addEventListener('click', () => { if ($('bd').hidden) setCollapsed(false); });
   setCollapsed(window.innerWidth <= 640 || isLoginScreen());
 
-  $('go').addEventListener('click', () => {
-    if (cfg.running) { stop('elle durduruldu'); log('Durduruldu.'); return; }
-    if (!readCfg()) return;
-    if (!validateRange()) { log('Bitiş tarihi başlangıçtan önce olamaz.'); return; }
-    ensureAudio();
-    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
-    if (cfg.autoBook && !cfg.dryRun && !window.confirm('Otomatik alma AÇIK ve deneme modu KAPALI. Uygun slot bulunursa script randevuyu almayı deneyecek. Devam edilsin mi?')) return;
+  function startTracking(fromScheduler = false) {
     cfg.running = true; save(); render();
     if (window.AndroidBridge && window.AndroidBridge.setTracking) {
       try { window.AndroidBridge.setTracking(true); } catch (e) { /* yoksay */ }
     }
-    log(`Başladı. Aralık: ${cfg.from || 'bugün'} → ${cfg.to || 'sınırsız'}, ${cfg.minSec}-${cfg.maxSec} sn.`);
+    if (fromScheduler) {
+      log(`Zamanlayıcı: takip otomatik başladı (${cfg.workFrom}–${cfg.workTo}).`);
+    } else {
+      log(`Başladı. Aralık: ${cfg.from || 'bugün'} → ${cfg.to || 'sınırsız'}, ${cfg.minSec}-${cfg.maxSec} sn.`);
+    }
     schedule(true);
+  }
+
+  function checkWorkSchedule() {
+    const ws = workScheduleState(cfg.workFrom, cfg.workTo);
+    if (!ws.enabled) return;
+    const GRACE_MS = 15 * 60 * 1000;
+    // 1) Başlangıçtan 30 dk önce hatırlatma bildirimi
+    if (ws.preWarn && !cfg.running && cfg.lastWorkWarn !== ws.cycleKey) {
+      cfg.lastWorkWarn = ws.cycleKey; save();
+      const mins = Math.max(1, Math.round(ws.msUntilStart / 60000));
+      const msg = `Zamanlayıcı açık: ${cfg.workFrom} saatinde takip başlayacak (~${mins} dk kaldı). Oturumunu kontrol edebilirsin.`;
+      log(msg);
+      notify('MHRS Zamanlayıcı', msg, { priority: 'default', tags: 'clock3' });
+      return;
+    }
+    // 2) Başlangıç saati geldiyse otomatik başlat (zaten açıksa dokunma)
+    if (ws.inside && ws.msSinceStart >= 0 && ws.msSinceStart <= GRACE_MS && cfg.lastWorkStart !== ws.cycleKey) {
+      cfg.lastWorkStart = ws.cycleKey; save();
+      if (!cfg.running) {
+        if (!validateRange()) {
+          log('Zamanlayıcı: tarih/saat aralığı geçersiz olduğu için başlatılamadı.');
+          return;
+        }
+        startTracking(true);
+        notify('MHRS Zamanlayıcı', `Takip otomatik başladı (${cfg.workFrom}–${cfg.workTo}).`, { priority: 'default', tags: 'arrow_forward' });
+      } else {
+        log(`Zamanlayıcı saati (${cfg.workFrom}) başladı; takip zaten çalışıyor.`);
+      }
+      return;
+    }
+    // 3) Bitiş saati geldiyse otomatik durdur
+    if (!ws.inside && ws.msSinceEnd >= 0 && ws.msSinceEnd <= GRACE_MS && cfg.lastWorkStop !== ws.lastEndedKey) {
+      cfg.lastWorkStop = ws.lastEndedKey; save();
+      if (cfg.running) {
+        stop('zamanlayıcı bitişi');
+        const msg = `Çalışma saati (${cfg.workTo}) bitti, takip otomatik durduruldu.`;
+        log('Zamanlayıcı: ' + msg);
+        notify('MHRS Zamanlayıcı', msg, { priority: 'default', tags: 'stop_button' });
+      }
+    }
+  }
+
+  $('go').addEventListener('click', () => {
+    const ws = workScheduleState(cfg.workFrom, cfg.workTo);
+    if (cfg.running) {
+      if (ws.enabled && ws.inside) cfg.lastWorkStart = ws.cycleKey;
+      stop('elle durduruldu'); log('Durduruldu.'); return;
+    }
+    if (!readCfg()) return;
+    if (!validateRange()) { log('Bitiş tarihi başlangıçtan önce olamaz.'); return; }
+    ensureAudio();
+    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+    if (cfg.autoBook && !window.confirm('Otomatik alma AÇIK. Uygun randevu bulunursa script randevuyu almayı deneyecek. Devam edilsin mi?')) return;
+    if (ws.enabled && !ws.inside && ws.msSinceEnd >= 0 && ws.msSinceEnd <= 15 * 60 * 1000) cfg.lastWorkStop = ws.lastEndedKey;
+    startTracking(false);
   });
 
   window.addEventListener('offline', () => {
@@ -1147,13 +1299,17 @@
   });
 
   tickTimer = setInterval(() => {
-    if (cfg.running && !busy && !waitingOffline) setStatus(`çalışıyor · sonraki ${Math.max(0, Math.round((nextAt - Date.now()) / 1000))} sn`);
+    if (cfg.running && !busy && !waitingOffline) setStatus(`⏱ ${Math.max(0, Math.round((nextAt - Date.now()) / 1000))} sn`);
   }, 1000);
+  setInterval(checkWorkSchedule, 30 * 1000);
 
   window.__mhrsStop = () => { if (cfg.running) { stop('bildirimden durduruldu'); log('Bildirimden durduruldu.'); } };
   window.__mhrsTick = () => { if (cfg.running && !busy) cycle(); };
+  window.__mhrsCheckSchedule = () => { checkWorkSchedule(); };
   $('ver').textContent = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? 'v' + GM_info.script.version : '';
   render();
+  syncNativeSchedule();
+  checkWorkSchedule();
   log('Hazır. En sorunsuz yöntem: Favoriler ekranında "Ara butonu seç" ile ilgili "Randevu Al" butonunu seç, sonra Başlat.');
   if (cfg.running) {
     if (window.AndroidBridge && window.AndroidBridge.setTracking) {

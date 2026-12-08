@@ -1,6 +1,6 @@
 // Saf mantık testleri: node test/logic.test.js
 const assert = require('node:assert/strict');
-const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, extractCardSignature, nextTargetIndex, targetDisplayName, msUntilWorkWindow } = require('../mhrs-otomatikrandevu.user.js');
+const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, extractCardSignature, nextTargetIndex, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState } = require('../mhrs-otomatikrandevu.user.js');
 
 // tarih biçimleri
 assert.deepEqual(extractSlots('Randevu: 12.12.2026 09:30'), [{ iso: '2026-12-12', time: '09:30' }]);
@@ -67,4 +67,35 @@ assert.equal(msUntilWorkWindow('19:50', '09:00', new Date(2026, 11, 8, 3, 30, 0)
 assert.equal(msUntilWorkWindow('19:50', '09:00', new Date(2026, 11, 8, 19, 0, 0)), 50 * 60 * 1000);
 assert.equal(msUntilWorkWindow('08:00', '18:00', new Date(2026, 11, 8, 10, 0, 0)), 0);
 assert.equal(msUntilWorkWindow('08:00', '18:00', new Date(2026, 11, 8, 7, 30, 0)), 30 * 60 * 1000);
+// zamanlayıcı durumu (30 dk ön uyarı, otomatik başlangıç/bitiş, gece yarısını geçen pencere)
+assert.equal(workScheduleState('', '', new Date(2026, 11, 8, 14, 0, 0)).enabled, false);
+const wsPre = workScheduleState('19:00', '09:00', new Date(2026, 11, 8, 18, 30, 0));
+assert.equal(wsPre.enabled, true);
+assert.equal(wsPre.inside, false);
+assert.equal(wsPre.preWarn, true);
+assert.equal(wsPre.cycleKey, '2026-12-08|19:00-09:00');
+const wsStart = workScheduleState('19:00', '09:00', new Date(2026, 11, 8, 19, 2, 0));
+assert.equal(wsStart.inside, true);
+assert.equal(wsStart.msSinceStart, 2 * 60 * 1000);
+assert.equal(wsStart.cycleKey, '2026-12-08|19:00-09:00');
+const wsMidnight = workScheduleState('19:00', '09:00', new Date(2026, 11, 9, 3, 0, 0));
+assert.equal(wsMidnight.inside, true);
+assert.equal(wsMidnight.cycleKey, '2026-12-08|19:00-09:00');
+const wsEnd = workScheduleState('19:00', '09:00', new Date(2026, 11, 9, 9, 1, 0));
+assert.equal(wsEnd.inside, false);
+assert.equal(wsEnd.msSinceEnd, 60 * 1000);
+assert.equal(wsEnd.lastEndedKey, '2026-12-08|19:00-09:00');
+assert.equal(wsEnd.cycleKey, '2026-12-09|19:00-09:00');
+const wsDayEnd = workScheduleState('08:00', '18:00', new Date(2026, 11, 8, 18, 5, 0));
+assert.equal(wsDayEnd.inside, false);
+assert.equal(wsDayEnd.msSinceEnd, 5 * 60 * 1000);
+assert.equal(wsDayEnd.lastEndedKey, '2026-12-08|08:00-18:00');
+// günlük kontrol limiti
+const dNow = new Date(2026, 11, 8, 23, 0, 0);
+assert.equal(dailyQuotaState(299, '2026-12-08', 300, dNow).reached, false);
+const dqHit = dailyQuotaState(300, '2026-12-08', 300, dNow);
+assert.equal(dqHit.reached, true);
+assert.equal(dqHit.msUntilMidnight > 59 * 60 * 1000, true);
+assert.equal(dailyQuotaState(300, '2026-12-07', 300, dNow).used, 0); // ertesi gün sıfırlanır
+assert.equal(dailyQuotaState(500, '2026-12-08', 0, dNow).reached, false); // 0 = sınırsız
 console.log('Tüm testler geçti');
