@@ -17,6 +17,7 @@ Tampermonkey userscript: MHRS'de kullanıcının seçtiği doktor/klinik için t
 - Kontrol aralığı alt sınırı 30 sn; sabit aralık kullanma (jitter + backoff).
 - Dış servise veri gönderen özellik (ör. ntfy/Telegram) eklemeden önce kullanıcıya sor.
 - Yeni davranış/ayar eklenirse `@version` artır (Tampermonkey yalnızca artışta günceller).
+- Bu proje Google Play'de yayınlanmıyor; sürümlerde ayrıca Google Play (`<tr-TR>`/`<en-US>`) sürüm notu üretme.
 
 ## Doğrulama
 - `node --check mhrs-otomatikrandevu.user.js`

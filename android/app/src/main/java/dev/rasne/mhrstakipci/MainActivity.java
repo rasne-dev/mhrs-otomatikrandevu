@@ -13,6 +13,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -101,7 +102,9 @@ public class MainActivity extends Activity {
         title.setText("MHRS Takipçi");
         title.setTextColor(Color.WHITE);
         title.setTextSize(15f);
-        title.setPadding(dp(8), 0, dp(8), 0);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setPadding(dp(6), 0, dp(6), 0);
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         title.setLayoutParams(titleLp);
 
@@ -117,6 +120,7 @@ public class MainActivity extends Activity {
         batteryBtn.setOnClickListener(v -> openBatteryExemption());
 
         Button menuBtn = makeBarBtn("⋮", "Uygulama menüsü");
+        ((LinearLayout.LayoutParams) menuBtn.getLayoutParams()).setMarginEnd(0);
         menuBtn.setOnClickListener(this::showAppMenu);
 
         bar.addView(backBtn);
@@ -144,15 +148,16 @@ public class MainActivity extends Activity {
         b.setContentDescription(contentDesc);
         b.setTextColor(Color.WHITE);
         b.setAllCaps(false);
+        b.setSingleLine(true);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.parseColor("#115E59"));
         bg.setCornerRadius(dp(6));
         b.setBackground(bg);
-        b.setMinWidth(dp(40));
-        b.setMinimumWidth(dp(40));
+        b.setMinWidth(dp(38));
+        b.setMinimumWidth(dp(38));
         b.setMinHeight(dp(34));
         b.setMinimumHeight(dp(34));
-        b.setPadding(dp(10), dp(4), dp(10), dp(4));
+        b.setPadding(dp(8), dp(4), dp(8), dp(4));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMarginEnd(dp(4));

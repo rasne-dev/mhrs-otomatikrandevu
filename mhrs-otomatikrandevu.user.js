@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.3.0
+// @version      0.3.1
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -268,32 +268,32 @@
   const root = host.attachShadow({ mode: 'open' });
   root.innerHTML = `
     <style>
-      .box{position:fixed;right:10px;bottom:10px;width:320px;max-width:calc(100vw - 20px);max-height:calc(100vh - 20px);overflow-y:auto;z-index:2147483647;font:12.5px/1.4 system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;border:1px solid #cbd5e1;border-radius:14px;box-shadow:0 10px 28px rgba(15,23,42,.22);box-sizing:border-box}
-      .box.min{right:0;bottom:76px;width:auto;overflow:hidden;border-right:none;border-radius:16px 0 0 16px;background:#0f766e;color:#fff;border-color:#0f766e}
-      .box.min .hd{border-bottom:none;padding:6px 8px;gap:6px;cursor:pointer}
+      .box{position:fixed;right:10px;bottom:10px;width:320px;max-width:calc(100vw - 20px);max-height:calc(100vh - 20px);max-height:calc(100dvh - 20px);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;z-index:2147483647;font:12.5px/1.4 system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;border:1px solid #cbd5e1;border-radius:14px;box-shadow:0 10px 28px rgba(15,23,42,.22);box-sizing:border-box}
+      .box.min{right:0;bottom:76px;width:auto;max-width:none;overflow:hidden;border-right:none;border-radius:16px 0 0 16px;background:#0f766e;color:#fff;border-color:#0f766e}
+      .box.min .hd{position:static;border-bottom:none;padding:8px 9px;gap:6px;cursor:pointer;border-radius:16px 0 0 16px}
       .box.min .hd b,.box.min #st,.box.min #bd,[hidden]{display:none !important}
       .dot{width:8px;height:8px;border-radius:50%;background:#cbd5e1;flex:none}
       .dot.on{background:#4ade80;box-shadow:0 0 0 2px rgba(74,222,128,.35)}
       .dot.pick{background:#60a5fa}
       .box:not(.min) .dot{display:none}
       .box *{box-sizing:border-box}
-      .hd{display:flex;gap:8px;align-items:center;padding:9px 10px;background:#0f766e;color:#fff;border-radius:13px 13px 0 0}
-      .hd b{white-space:nowrap;font-size:13px;font-weight:600;letter-spacing:.1px}
-      .hd b small{font-weight:500;opacity:.85;font-size:11px;margin-left:3px}
-      #st{flex:1;min-width:0;font-size:11px;background:rgba(255,255,255,.16);padding:2px 7px;border-radius:999px;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-      #tg{background:rgba(255,255,255,.18);color:#fff;border:none;border-radius:8px;padding:3px 8px;font-size:12px;line-height:1.2}
+      .hd{position:sticky;top:0;z-index:2;display:flex;gap:6px;align-items:center;padding:8px 9px;background:#0f766e;color:#fff;border-radius:13px 13px 0 0}
+      .hd b{white-space:nowrap;font-size:12.5px;font-weight:600;letter-spacing:.1px;flex-shrink:0}
+      .hd b small{font-weight:500;opacity:.85;font-size:10px;margin-left:2px}
+      #st{flex:1 1 auto;min-width:54px;font-size:11px;background:rgba(255,255,255,.16);padding:2px 6px;border-radius:999px;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      #tg{flex:none;background:rgba(255,255,255,.18);color:#fff;border:none;border-radius:8px;padding:4px 8px;font-size:12px;line-height:1.2}
       #tg:hover{background:rgba(255,255,255,.28)}
-      #bd{padding:9px;display:grid;gap:8px}
-      .card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:8px 9px;display:grid;gap:6px}
-      .ctitle{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;font-weight:600;color:#475569;text-transform:uppercase;letter-spacing:.3px}
-      .grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-      .field{display:grid;gap:2px;font-size:11px;color:#475569}
-      .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+      #bd{padding:9px;display:grid;gap:8px;min-width:0}
+      .card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:8px 9px;display:grid;gap:6px;min-width:0}
+      .ctitle{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;font-weight:600;color:#475569;text-transform:uppercase;letter-spacing:.3px;min-width:0}
+      .grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px;min-width:0}
+      .field{display:grid;gap:2px;font-size:11px;color:#475569;min-width:0}
+      .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;min-width:0}
       .between{justify-content:space-between}
-      label{display:flex;gap:5px;align-items:center}
-      input[type=date],input[type=time],input[type=number],input[type=text]{font:inherit;font-size:12px;padding:5px 7px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;color:#0f172a;width:100%;min-width:0}
-      input[type=number]{width:62px;text-align:center}
-      input[type=checkbox]{accent-color:#0f766e;width:15px;height:15px;margin:0}
+      label{display:flex;gap:5px;align-items:center;min-width:0}
+      input[type=date],input[type=time],input[type=number],input[type=text]{font:inherit;font-size:12px;padding:5px 6px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;color:#0f172a;width:100%;max-width:100%;min-width:0}
+      input[type=number]{width:58px;text-align:center}
+      input[type=checkbox]{accent-color:#0f766e;width:15px;height:15px;margin:0;flex:none}
       .grow{flex:1;min-width:0}
       #ntfy{flex:1;min-width:0}
       button{font:inherit;font-size:12px;padding:5px 9px;border:1px solid #cbd5e1;border-radius:7px;background:#f1f5f9;color:#0f172a;cursor:pointer;transition:background .15s}
@@ -301,19 +301,24 @@
       button:disabled{opacity:.5;cursor:not-allowed}
       button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid #0f766e;outline-offset:1px}
       .chips{display:flex;gap:4px;flex-wrap:wrap}
-      .chips button{flex:1;padding:4px 6px;font-size:11px;border-radius:999px;background:#f0fdfa;border-color:#99f6e4;color:#0f766e;font-weight:500;white-space:nowrap}
+      .chips button{flex:1 1 auto;min-width:max-content;padding:4px 7px;font-size:11px;border-radius:999px;background:#f0fdfa;border-color:#99f6e4;color:#0f766e;font-weight:500;white-space:nowrap}
       .chips button:hover:not(:disabled){background:#ccfbf1}
       .btn-add{width:100%;background:#f0fdfa;border:1px dashed #14b8a6;color:#0f766e;font-weight:600;padding:6px 8px}
       .btn-add:hover:not(:disabled){background:#ccfbf1}
-      .clr{padding:2px 7px;font-size:11px;line-height:1.2;border-radius:6px}
-      .tlist{display:grid;gap:4px;font-size:11.5px}
-      .titem{display:flex;gap:6px;align-items:center;background:#f1f5f9;border:1px solid #e2e8f0;padding:4px 7px;border-radius:7px}
+      .clr{padding:2px 7px;font-size:11px;line-height:1.2;border-radius:6px;flex:none}
+      .tlist{display:grid;gap:4px;font-size:11.5px;min-width:0}
+      .titem{display:flex;gap:6px;align-items:center;background:#f1f5f9;border:1px solid #e2e8f0;padding:4px 7px;border-radius:7px;min-width:0}
       .titem span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
-      details.adv summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;font-size:11.5px;font-weight:600;color:#475569;user-select:none}
+      details.adv summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11.5px;line-height:1.3;font-weight:600;color:#475569;user-select:none}
       details.adv summary::-webkit-details-marker{display:none}
-      details.adv summary::after{content:'▾';font-size:12px;transition:transform .15s}
+      details.adv summary::after{content:'▾';font-size:12px;flex:none;transition:transform .15s}
       details.adv[open] summary::after{transform:rotate(180deg)}
-      .adv-body{display:grid;gap:7px;padding-top:6px;border-top:1px solid #e2e8f0;margin-top:4px}
+      .adv-body{display:grid;gap:7px;padding-top:6px;border-top:1px solid #e2e8f0;margin-top:4px;min-width:0}
+      @media (max-width:360px){
+        .box:not(.min){right:6px;bottom:6px;max-width:calc(100vw - 12px);max-height:calc(100dvh - 12px)}
+        #bd{padding:7px;gap:6px}
+        .card{padding:7px}
+      }
       #go{width:100%;padding:9px 12px;border:none;border-radius:9px;background:#0f766e;color:#fff;font-size:13px;font-weight:600;letter-spacing:.2px}
       #go:hover:not(:disabled){background:#115e59}
       #go.stop{background:#dc2626}
