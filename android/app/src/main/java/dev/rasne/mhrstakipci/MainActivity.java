@@ -45,8 +45,9 @@ public class MainActivity extends Activity {
     private FrameLayout webContainer;
     private WebView webView;
     private Button batteryBtn;
-    private Button updateBtn;
+    private TextView updateBanner;
     private boolean downloadingUpdate = false;
+    private String pendingUpdateVer = "";
     private String pendingGeoOrigin;
     private GeolocationPermissions.Callback pendingGeoCallback;
 
@@ -108,14 +109,6 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         title.setLayoutParams(titleLp);
 
-        updateBtn = makeBarBtn("Güncelle", "Yeni sürüm APK indir");
-        updateBtn.setVisibility(View.GONE);
-        GradientDrawable updBg = new GradientDrawable();
-        updBg.setColor(Color.parseColor("#D97706"));
-        updBg.setCornerRadius(dp(6));
-        updateBtn.setBackground(updBg);
-        updateBtn.setOnClickListener(v -> downloadAndInstallApk());
-
         batteryBtn = makeBarBtn("Pil İzni", "Arka plan pil iznini aç");
         batteryBtn.setOnClickListener(v -> openBatteryExemption());
 
@@ -126,9 +119,24 @@ public class MainActivity extends Activity {
         bar.addView(backBtn);
         bar.addView(reloadBtn);
         bar.addView(title);
-        bar.addView(updateBtn);
         bar.addView(batteryBtn);
         bar.addView(menuBtn);
+
+        updateBanner = new TextView(this);
+        updateBanner.setVisibility(View.GONE);
+        updateBanner.setBackgroundColor(Color.parseColor("#D97706"));
+        updateBanner.setTextColor(Color.WHITE);
+        updateBanner.setTextSize(13.5f);
+        updateBanner.setGravity(Gravity.CENTER);
+        updateBanner.setSingleLine(true);
+        updateBanner.setEllipsize(TextUtils.TruncateAt.END);
+        updateBanner.setPadding(dp(12), dp(8), dp(12), dp(8));
+        updateBanner.setClickable(true);
+        updateBanner.setFocusable(true);
+        updateBanner.setContentDescription("Yeni sürüme güncelle");
+        updateBanner.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        updateBanner.setOnClickListener(v -> downloadAndInstallApk());
 
         webContainer = new FrameLayout(this);
         webContainer.setBackgroundColor(Color.WHITE);
@@ -136,6 +144,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         root.addView(bar);
+        root.addView(updateBanner);
         root.addView(webContainer);
         setContentView(root);
         root.requestApplyInsets();
@@ -366,8 +375,9 @@ public class MainActivity extends Activity {
                 if (isNewerVersion(remoteVer, curVer)) {
                     runOnUiThread(() -> {
                         if (!isFinishing() && !isDestroyed()) {
-                            updateBtn.setText("v" + remoteVer + " ↑");
-                            updateBtn.setVisibility(View.VISIBLE);
+                            pendingUpdateVer = remoteVer;
+                            updateBanner.setText("⬆ v" + remoteVer + " sürümüne güncelle");
+                            updateBanner.setVisibility(View.VISIBLE);
                             if (manual) {
                                 new AlertDialog.Builder(this)
                                         .setTitle("Yeni Sürüm: v" + remoteVer)
@@ -400,9 +410,9 @@ public class MainActivity extends Activity {
             return;
         }
         downloadingUpdate = true;
-        String prevLabel = updateBtn.getText().toString();
-        updateBtn.setEnabled(false);
-        updateBtn.setText("İndiriliyor…");
+        String prevLabel = updateBanner.getText().toString();
+        updateBanner.setEnabled(false);
+        updateBanner.setText(pendingUpdateVer.isEmpty() ? "Yeni sürüm indiriliyor…" : "v" + pendingUpdateVer + " indiriliyor…");
         Toast.makeText(this, "Yeni sürüm indiriliyor…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             HttpURLConnection conn = null;
@@ -444,8 +454,8 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 downloadingUpdate = false;
                 if (isFinishing() || isDestroyed()) return;
-                updateBtn.setEnabled(true);
-                updateBtn.setText(prevLabel);
+                updateBanner.setEnabled(true);
+                updateBanner.setText(prevLabel);
                 if (!success) {
                     Toast.makeText(this, "İndirme başarısız; tarayıcıdan deneniyor.", Toast.LENGTH_SHORT).show();
                     try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(LATEST_APK_URL))); } catch (Exception ignored) {}
