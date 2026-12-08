@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.1.3
+// @version      0.1.4
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -121,6 +121,8 @@
   root.innerHTML = `
     <style>
       .box{position:fixed;right:12px;bottom:12px;width:296px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);overflow-y:auto;z-index:2147483647;font:12px/1.4 system-ui,sans-serif;background:#fff;color:#111;border:1px solid #999;border-radius:8px;box-shadow:0 4px 16px #0004;box-sizing:border-box}
+      .box.min{width:auto;overflow:hidden}
+      .box.min .hd{border-bottom:none}
       .box *{box-sizing:border-box}
       @media (prefers-color-scheme:dark){.box{background:#1d1f23;color:#eee;border-color:#555}input,button{background:#2a2d33;color:#eee;border:1px solid #555;border-radius:4px}button:hover:not(:disabled){background:#353942}}
       .hd{display:flex;gap:6px;align-items:center;padding:6px 8px;border-bottom:1px solid #8884}
@@ -141,7 +143,7 @@
       pre{margin:0;max-height:120px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:11px/1.35 ui-monospace,monospace;background:#8881;padding:4px;border-radius:4px}
       small{opacity:.8}
     </style>
-    <div class="box" role="region" aria-label="MHRS Randevu Takipçisi">
+    <div class="box" id="box" role="region" aria-label="MHRS Randevu Takipçisi">
       <div class="hd"><b>MHRS Takipçi</b><span id="st" role="status" aria-live="polite">durdu</span><button id="tg" type="button" aria-label="Paneli daralt" aria-expanded="true">–</button></div>
       <div id="bd">
         <div class="row"><label>Başlangıç <input type="date" id="from"></label><label>Bitiş <input type="date" id="to"></label></div>
@@ -177,6 +179,20 @@
     }
     setErr('');
     return true;
+  }
+
+  function setCollapsed(min) {
+    $('bd').hidden = min;
+    $('box').classList.toggle('min', min);
+    $('tg').textContent = min ? '+' : '–';
+    $('tg').setAttribute('aria-expanded', String(!min));
+    $('tg').setAttribute('aria-label', min ? 'Paneli genişlet' : 'Paneli daralt');
+  }
+
+  function isLoginScreen() {
+    if ([...document.querySelectorAll('input[type="password"]')].some(isVisible)) return true;
+    const t = document.body ? document.body.innerText || '' : '';
+    return /e-devlet\s*ile\s*giriş|vatandaş\s*giriş/i.test(t);
   }
 
   function render() {
@@ -288,18 +304,23 @@
 
   function pick(what, preferClickable = false) {
     if (cancelActivePick) cancelActivePick();
+    const wasCollapsed = $('bd').hidden;
+    setCollapsed(true);
+    setStatus(`${what} seç…`);
     return new Promise((resolve) => {
       let last = null;
       const targetOf = (el) => (preferClickable && el && el.closest ? el.closest(CLICKABLE) || el : el);
       const finish = (val) => {
         cleanup();
         if (cancelActivePick === cancel) cancelActivePick = null;
+        setCollapsed(wasCollapsed);
+        if (!cfg.running) setStatus('durdu');
         resolve(val);
       };
       const cancel = () => finish('');
       const over = (e) => { if (e.target === host) return; if (last) last.style.outline = ''; last = targetOf(e.target); last.style.outline = '2px dashed #08f'; };
       const block = (e) => { if (e.target !== host) { e.preventDefault(); e.stopPropagation(); } };
-      const click = (e) => { if (e.target === host) return; block(e); finish(last ? cssPath(last) : ''); };
+      const click = (e) => { if (e.target === host) return; block(e); const picked = targetOf(e.target) || last; finish(picked ? cssPath(picked) : ''); };
       const key = (e) => { if (e.key === 'Escape') cancel(); };
       const cleanup = () => {
         if (last) last.style.outline = '';
@@ -579,14 +600,8 @@
   $('pickBtn').addEventListener('click', async () => { const s = await pick('Ara butonu', true); if (s) { cfg.searchSel = s; save(); render(); log('Ara butonu kaydedildi.'); } });
   $('clrBtn').addEventListener('click', () => { cfg.searchSel = ''; save(); render(); log('Ara butonu sıfırlandı (otomatik).'); });
   $('cancel').addEventListener('click', () => { cancelBook = true; });
-  $('tg').addEventListener('click', () => {
-    const bd = $('bd');
-    bd.hidden = !bd.hidden;
-    $('tg').textContent = bd.hidden ? '+' : '–';
-    $('tg').setAttribute('aria-expanded', String(!bd.hidden));
-    $('tg').setAttribute('aria-label', bd.hidden ? 'Paneli genişlet' : 'Paneli daralt');
-  });
-  $('tg').textContent = '–';
+  $('tg').addEventListener('click', () => { setCollapsed(!$('bd').hidden); });
+  setCollapsed(window.innerWidth <= 640 || isLoginScreen());
 
   $('go').addEventListener('click', () => {
     if (cfg.running) { stop('elle durduruldu'); log('Durduruldu.'); return; }
