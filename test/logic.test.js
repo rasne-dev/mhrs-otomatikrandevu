@@ -1,6 +1,6 @@
 // Saf mantık testleri: node test/logic.test.js
 const assert = require('node:assert/strict');
-const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs } = require('../mhrs-otomatikrandevu.user.js');
+const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs } = require('../mhrs-otomatikrandevu.user.js');
 
 // tarih biçimleri
 assert.deepEqual(extractSlots('Randevu: 12.12.2026 09:30'), [{ iso: '2026-12-12', time: '09:30' }]);
@@ -119,4 +119,8 @@ assert.equal(pMid.delayMs, 180 * 1000);
 const pLong = nextCheckDelayMs(120, 240, 62, 1, () => 0, false);
 assert.equal(pLong.paceMult, 2);
 assert.equal(pLong.delayMs, 240 * 1000);
+// RNDS1000 kademeli dinlenme süresi
+assert.equal(rateLimitCooldownMs(1), 60 * 60 * 1000);
+assert.equal(rateLimitCooldownMs(2), 120 * 60 * 1000);
+assert.equal(rateLimitCooldownMs(3), 0);
 console.log('Tüm testler geçti');

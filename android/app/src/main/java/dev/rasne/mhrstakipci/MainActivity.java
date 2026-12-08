@@ -6,6 +6,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -42,6 +43,8 @@ public class MainActivity extends Activity {
     private static final String LATEST_RELEASE_API = "https://api.github.com/repos/rasne-dev/mhrs-otomatikrandevu/releases/latest";
     private static final String LATEST_APK_URL = "https://github.com/rasne-dev/mhrs-otomatikrandevu/releases/latest/download/mhrs-takipci.apk";
 
+    private LinearLayout rootLayout;
+    private LinearLayout topBar;
     private FrameLayout webContainer;
     private WebView webView;
     private Button batteryBtn;
@@ -58,15 +61,15 @@ public class MainActivity extends Activity {
         requestNotificationPermission();
 
         LinearLayout root = new LinearLayout(this);
+        rootLayout = root;
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#0F766E"));
         root.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout bar = new LinearLayout(this);
+        topBar = bar;
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(Color.parseColor("#0F766E"));
         int pad = dp(6);
         bar.setPadding(pad, pad, pad, pad);
 
@@ -139,13 +142,13 @@ public class MainActivity extends Activity {
         updateBanner.setOnClickListener(v -> downloadAndInstallApk());
 
         webContainer = new FrameLayout(this);
-        webContainer.setBackgroundColor(Color.WHITE);
         webContainer.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         root.addView(bar);
         root.addView(updateBanner);
         root.addView(webContainer);
+        applyThemeColors(isNightMode());
         setContentView(root);
         root.requestApplyInsets();
         checkAppUpdate(false);
@@ -172,6 +175,41 @@ public class MainActivity extends Activity {
         lp.setMarginEnd(dp(4));
         b.setLayoutParams(lp);
         return b;
+    }
+
+    private boolean isNightMode() {
+        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private void applyThemeColors(boolean dark) {
+        int barColor = Color.parseColor(dark ? "#0D4F4A" : "#0F766E");
+        int btnColor = Color.parseColor(dark ? "#0A3D39" : "#115E59");
+        if (rootLayout != null) rootLayout.setBackgroundColor(barColor);
+        if (topBar != null) {
+            topBar.setBackgroundColor(barColor);
+            for (int i = 0; i < topBar.getChildCount(); i++) {
+                View child = topBar.getChildAt(i);
+                if (child instanceof Button) {
+                    GradientDrawable bg = new GradientDrawable();
+                    bg.setColor(btnColor);
+                    bg.setCornerRadius(dp(6));
+                    child.setBackground(bg);
+                }
+            }
+        }
+        if (webContainer != null) {
+            webContainer.setBackgroundColor(Color.parseColor(dark ? "#0F172A" : "#FFFFFF"));
+        }
+        if (webView != null) {
+            webView.evaluateJavascript("window.__mhrsSetTheme && window.__mhrsSetTheme(" + dark + ");", null);
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        boolean dark = (newConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        applyThemeColors(dark);
     }
 
     private int dp(int v) {

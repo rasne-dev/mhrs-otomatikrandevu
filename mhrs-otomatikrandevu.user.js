@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.3.3
+// @version      0.3.4
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -229,8 +229,16 @@
     return { delayMs, isBreak: false, paceMult };
   }
 
+  // RNDS1000 kısıtlamasında kademeli dinlenme süresi: 1. uyarı 60 dk, 2. uyarı 120 dk, 3.+ uyarıda tamamen dur (0).
+  function rateLimitCooldownMs(hits) {
+    const n = Math.max(0, Math.floor(Number(hits) || 0));
+    if (n === 1) return 60 * 60 * 1000;
+    if (n === 2) return 120 * 60 * 1000;
+    return 0;
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs };
+    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs };
     return;
   }
 
@@ -281,7 +289,7 @@
 
   if (document.getElementById('mhrs-takipci-host')) return;
 
-  let timer = null, tickTimer = null, nextAt = 0, backoff = 1, busy = false, cancelBook = false, origTitle = null, cancelActivePick = null, targetIdx = 0, targetQueue = [], waitingOffline = false, sessionChecks = 0, nextBreakAt = randInt(12, 18), lastPaceMult = 1;
+  let timer = null, tickTimer = null, nextAt = 0, backoff = 1, busy = false, cancelBook = false, origTitle = null, cancelActivePick = null, targetIdx = 0, targetQueue = [], waitingOffline = false, sessionChecks = 0, nextBreakAt = randInt(12, 18), lastPaceMult = 1, cooldownUntil = 0, rateLimitHits = 0;
   const logLines = [];
   const sleep = (ms) => (window.__nativeDelay ? window.__nativeDelay(ms) : new Promise((r) => setTimeout(r, ms)));
   const isVisible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
@@ -356,11 +364,23 @@
       #err{color:#dc2626;background:#fef2f2;border:1px solid #fecaca;padding:5px 8px;border-radius:7px;font-size:11.5px;margin:0}
       pre{margin:0;max-height:105px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:11px/1.4 ui-monospace,monospace;background:#0f172a;color:#e2e8f0;padding:7px 8px;border-radius:8px}
       small{opacity:.8;font-size:11px}
+      .box.dark{background:#0f172a;color:#e2e8f0;border-color:#334155}
+      .box.dark .hd,.box.min.dark,.box.min.dark .hd{background:#0d4f4a;border-color:#0d4f4a}
+      .box.dark .card{background:#1e293b;border-color:#334155}
+      .box.dark .ctitle,.box.dark .field,.box.dark details.adv summary{color:#94a3b8}
+      .box.dark input[type=date],.box.dark input[type=time],.box.dark input[type=number],.box.dark input[type=text]{background:#0f172a;color:#f1f5f9;border-color:#475569;color-scheme:dark}
+      .box.dark button{background:#334155;color:#f1f5f9;border-color:#475569}
+      .box.dark button:hover:not(:disabled){background:#475569}
+      .box.dark .chips button,.box.dark .btn-add{background:#134e4a;border-color:#0d9488;color:#99f6e4}
+      .box.dark .titem{background:#0f172a;border-color:#334155}
+      .box.dark .adv-body{border-top-color:#334155}
+      .box.dark #err{background:#450a0a;border-color:#991b1b;color:#fca5a5}
       @media (prefers-color-scheme:dark){
         .box{background:#0f172a;color:#e2e8f0;border-color:#334155}
+        .box .hd,.box.min,.box.min .hd{background:#0d4f4a;border-color:#0d4f4a}
         .card{background:#1e293b;border-color:#334155}
         .ctitle,.field,details.adv summary{color:#94a3b8}
-        input[type=date],input[type=time],input[type=number],input[type=text]{background:#0f172a;color:#f1f5f9;border-color:#475569}
+        input[type=date],input[type=time],input[type=number],input[type=text]{background:#0f172a;color:#f1f5f9;border-color:#475569;color-scheme:dark}
         button{background:#334155;color:#f1f5f9;border-color:#475569}
         button:hover:not(:disabled){background:#475569}
         .chips button,.btn-add{background:#134e4a;border-color:#0d9488;color:#99f6e4}
@@ -760,9 +780,19 @@
     if ([...document.querySelectorAll('input[type="password"]')].some(isVisible)) return 'Giriş ekranı göründü (oturum düşmüş olabilir)';
     const t = document.body ? document.body.innerText || '' : '';
     if (/robot\s*değil|güvenlik\s*doğrulama/i.test(t)) return 'Güvenlik doğrulaması istendi';
-    if (isRateLimitText(t)) return 'MHRS sorgu kısıtlaması (RNDS1000) — hesabı bir süre dinlendirip aralığı artır';
+    if (isRateLimitText(t)) return '__RATE_LIMIT__';
     if (/oturum(unuz)?\s*(süresi|sonlan|zaman\s*aşım)/i.test(t)) return 'Oturum süresi doldu';
     return '';
+  }
+
+  function findRateLimitModal() {
+    const dialogs = [...document.querySelectorAll('[role="dialog"],.ant-modal,.ant-modal-confirm')].filter(isVisible);
+    for (const d of dialogs) {
+      if (!isRateLimitText(d.innerText || '')) continue;
+      const okBtn = [...d.querySelectorAll(CLICKABLE)].find((b) => isVisible(b) && /^(tamam|kapat|ok)$/i.test(labelOf(b)));
+      return { dialog: d, okBtn: okBtn || null };
+    }
+    return null;
   }
 
   // Eşleşen tarihin tıklanabilir "Randevu Al/Seç" elemanını sezgisel olarak bulur (DOĞRULANMADI).
@@ -886,9 +916,12 @@
     clearTimeout(timer);
     if (!cfg.running) return;
     const dq = dailyQuotaState(cfg.dailyCount, cfg.dailyDate, cfg.dailyLimit);
+    const cdRem = cooldownUntil > Date.now() ? (cooldownUntil - Date.now()) : 0;
     let delay;
     let isBreak = false;
-    if (dq.reached) {
+    if (cdRem > 0) {
+      delay = Math.min(cdRem, 10 * 60 * 1000);
+    } else if (dq.reached) {
       delay = Math.min(dq.msUntilMidnight, 10 * 60 * 1000);
     } else if (first) {
       delay = 4000;
@@ -909,7 +942,11 @@
       }
     }
     nextAt = Date.now() + delay;
-    if (dq.reached) {
+    if (cdRem > 0) {
+      const remMin = Math.max(1, Math.ceil(cdRem / 60000));
+      setStatus(`⏸ ${remMin} dk`);
+      pushNativeStatus(`RNDS1000 dinlenme · ~${fmtHM(cooldownUntil)}`);
+    } else if (dq.reached) {
       setStatus(`günlük limit doldu (${dq.used}/${dq.limit})`);
     } else if (isBreak) {
       pushNativeStatus(`Dinlenme molası · Sonraki ~${fmtHM(nextAt)}`);
@@ -929,7 +966,7 @@
 
   function stop(reason) {
     cfg.running = false; save();
-    clearTimeout(timer); backoff = 1; waitingOffline = false; sessionChecks = 0; nextBreakAt = randInt(12, 18); lastPaceMult = 1; targetQueue = [];
+    clearTimeout(timer); backoff = 1; waitingOffline = false; sessionChecks = 0; nextBreakAt = randInt(12, 18); lastPaceMult = 1; targetQueue = []; cooldownUntil = 0; rateLimitHits = 0;
     if (window.AndroidBridge && window.AndroidBridge.setTracking) {
       try { window.AndroidBridge.setTracking(false); } catch (e) { /* yoksay */ }
     }
@@ -1078,8 +1115,33 @@
     stop('eşleşme bulundu');
   }
 
+  async function handleRateLimit() {
+    rateLimitHits++;
+    const rlModal = findRateLimitModal();
+    if (rlModal && rlModal.okBtn) {
+      rlModal.okBtn.click();
+      await settle(400, 2000);
+    }
+    const cd = rateLimitCooldownMs(rateLimitHits);
+    if (!cd) {
+      return halt('MHRS kısıtlaması (RNDS1000) devam ediyor; hesap koruması için durduruldu.');
+    }
+    cooldownUntil = Date.now() + cd;
+    const mins = Math.round(cd / 60000);
+    const msg = `MHRS sorgu kısıtlaması (RNDS1000): ${mins} dk dinlenme moduna geçildi; ~${fmtHM(cooldownUntil)} civarı tekrar denenecek.`;
+    log(msg);
+    notify('MHRS Takipçi: dinlenme modu', msg, { priority: 'default', tags: 'hourglass_flowing_sand' });
+    alarm(2);
+    return schedule(false);
+  }
+
   async function cycle() {
     if (!cfg.running || busy) return;
+    if (cooldownUntil > Date.now()) return schedule(false);
+    if (cooldownUntil > 0) {
+      cooldownUntil = 0;
+      log('Dinlenme süresi bitti; tekrar deneniyor…');
+    }
     const dq = dailyQuotaState(cfg.dailyCount, cfg.dailyDate, cfg.dailyLimit);
     if (dq.reached) {
       if (!$('st').textContent.includes('günlük limit')) {
@@ -1118,6 +1180,7 @@
     setStatus(targetName ? `kontrol: ${targetName}…` : 'kontrol ediliyor…');
     try {
       let b = detectBlock();
+      if (b === '__RATE_LIMIT__') return handleRateLimit();
       if (b) return halt(b);
       const staleModal = findNoResultModal();
       if (staleModal && staleModal.okBtn) {
@@ -1155,7 +1218,9 @@
         }
       }
       b = detectBlock();
+      if (b === '__RATE_LIMIT__') return handleRateLimit();
       if (b) return halt(b);
+      rateLimitHits = 0;
       const noResModal = findNoResultModal();
       if (noResModal) {
         if (noResModal.okBtn) {
@@ -1218,9 +1283,13 @@
   };
 
   const readCfg = () => {
+    const prevWork = `${cfg.workFrom}|${cfg.workTo}`;
     cfg.from = $('from').value; cfg.to = $('to').value;
     cfg.timeFrom = $('timeFrom').value; cfg.timeTo = $('timeTo').value;
     cfg.workFrom = $('workFrom').value; cfg.workTo = $('workTo').value;
+    if (`${cfg.workFrom}|${cfg.workTo}` !== prevWork) {
+      cfg.lastWorkWarn = ''; cfg.lastWorkStart = ''; cfg.lastWorkStop = '';
+    }
     cfg.minSec = Math.max(30, +$('minSec').value || DEFAULTS.minSec);
     cfg.maxSec = Math.max(cfg.minSec + 10, +$('maxSec').value || DEFAULTS.maxSec);
     const rawDaily = $('dailyLimit').value;
@@ -1235,7 +1304,7 @@
       return false;
     }
     cfg.ntfyTopic = parsedNtfy;
-    save(); render(); syncNativeSchedule();
+    save(); render(); syncNativeSchedule(); checkWorkSchedule();
     return true;
   };
   ['from', 'to', 'timeFrom', 'timeTo', 'workFrom', 'workTo', 'minSec', 'maxSec', 'dailyLimit', 'auto', 'bookDelay', 'ntfy'].forEach((id) => $(id).addEventListener('change', readCfg));
@@ -1321,8 +1390,8 @@
       notify('MHRS Zamanlayıcı', msg, { priority: 'default', tags: 'clock3' });
       return;
     }
-    // 2) Başlangıç saati geldiyse otomatik başlat (zaten açıksa dokunma)
-    if (ws.inside && ws.msSinceStart >= 0 && ws.msSinceStart <= GRACE_MS && cfg.lastWorkStart !== ws.cycleKey) {
+    // 2) Zamanlayıcı aralığındaysak ve bu döngü henüz başlatılmadıysa otomatik başlat (zaten açıksa dokunma)
+    if (ws.inside && cfg.lastWorkStart !== ws.cycleKey) {
       cfg.lastWorkStart = ws.cycleKey; save();
       if (!cfg.running) {
         if (!validateRange()) {
@@ -1380,13 +1449,20 @@
   });
 
   tickTimer = setInterval(() => {
-    if (cfg.running && !busy && !waitingOffline) setStatus(`⏱ ${Math.max(0, Math.round((nextAt - Date.now()) / 1000))} sn`);
+    if (!cfg.running || busy || waitingOffline) return;
+    if (cooldownUntil > Date.now()) {
+      setStatus(`⏸ ${Math.max(1, Math.ceil((cooldownUntil - Date.now()) / 60000))} dk`);
+    } else {
+      setStatus(`⏱ ${Math.max(0, Math.round((nextAt - Date.now()) / 1000))} sn`);
+    }
   }, 1000);
   setInterval(checkWorkSchedule, 30 * 1000);
 
   window.__mhrsStop = () => { if (cfg.running) { stop('bildirimden durduruldu'); log('Bildirimden durduruldu.'); } };
   window.__mhrsTick = () => { if (cfg.running && !busy) cycle(); };
   window.__mhrsCheckSchedule = () => { checkWorkSchedule(); };
+  window.__mhrsSetTheme = (dark) => { $('box').classList.toggle('dark', !!dark); };
+  if (typeof window.__mhrsNativeDark === 'boolean') window.__mhrsSetTheme(window.__mhrsNativeDark);
   $('ver').textContent = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? 'v' + GM_info.script.version : '';
   render();
   syncNativeSchedule();

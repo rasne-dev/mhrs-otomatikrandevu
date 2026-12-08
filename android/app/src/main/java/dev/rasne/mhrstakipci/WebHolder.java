@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.content.MutableContextWrapper;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
@@ -138,6 +140,9 @@ public final class WebHolder {
         s.setGeolocationEnabled(true);
         s.setJavaScriptCanOpenWindowsAutomatically(true);
         s.setMediaPlaybackRequiresUserGesture(false);
+        if (Build.VERSION.SDK_INT >= 33) {
+            s.setAlgorithmicDarkeningAllowed(true);
+        }
         String ua = s.getUserAgentString();
         if (ua != null) {
             s.setUserAgentString(ua.replace("; wv", ""));
@@ -200,9 +205,11 @@ public final class WebHolder {
             ver = appCtx.getPackageManager().getPackageInfo(appCtx.getPackageName(), 0).versionName + "-apk";
         } catch (Exception ignored) {}
 
+        boolean isDark = (appCtx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         String shim = "(function(){"
                 + "if(window.__mhrsApkShim) return;"
                 + "window.__mhrsApkShim = true;"
+                + "window.__mhrsNativeDark = " + isDark + ";"
                 + "window.GM_info = { script: { version: " + JSONObject.quote(ver) + " } };"
                 + "window.GM_getValue = function(k, d){ return window.AndroidBridge.getValue(String(k), d === undefined ? '' : String(d)); };"
                 + "window.GM_setValue = function(k, v){ window.AndroidBridge.setValue(String(k), String(v)); };"
