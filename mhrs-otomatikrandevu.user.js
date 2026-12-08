@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.2.7
+// @version      0.2.8
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -140,13 +140,14 @@
 
   /* ================= Ayarlar & durum ================= */
 
-  const DEFAULTS = { from: '', to: '', timeFrom: '', timeTo: '', workFrom: '', workTo: '', minSec: 45, maxSec: 120, autoBook: false, dryRun: true, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], ntfyTopic: '', running: false };
+  const DEFAULTS = { from: '', to: '', timeFrom: '', timeTo: '', workFrom: '', workTo: '', minSec: 45, maxSec: 120, autoBook: false, dryRun: true, bookDelaySec: 2, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], ntfyTopic: '', running: false };
   function normalizeCfg(raw) {
     const c = Object.assign({}, DEFAULTS, raw && typeof raw === 'object' ? raw : {});
     c.minSec = Math.max(30, Number(c.minSec) || DEFAULTS.minSec);
     c.maxSec = Math.max(c.minSec + 10, Number(c.maxSec) || DEFAULTS.maxSec);
     c.autoBook = !!c.autoBook;
     c.dryRun = c.dryRun !== false;
+    c.bookDelaySec = Number.isFinite(Number(c.bookDelaySec)) ? Math.max(0, Math.min(15, Math.round(Number(c.bookDelaySec)))) : DEFAULTS.bookDelaySec;
     c.running = !!c.running;
     c.from = typeof c.from === 'string' ? c.from : '';
     c.to = typeof c.to === 'string' ? c.to : '';
@@ -179,7 +180,7 @@
 
   if (document.getElementById('mhrs-takipci-host')) return;
 
-  let timer = null, tickTimer = null, nextAt = 0, backoff = 1, busy = false, cancelBook = false, origTitle = null, cancelActivePick = null, targetIdx = 0;
+  let timer = null, tickTimer = null, nextAt = 0, backoff = 1, busy = false, cancelBook = false, origTitle = null, cancelActivePick = null, targetIdx = 0, waitingOffline = false;
   const logLines = [];
   const sleep = (ms) => (window.__nativeDelay ? window.__nativeDelay(ms) : new Promise((r) => setTimeout(r, ms)));
   const isVisible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
@@ -238,7 +239,7 @@
         <div class="row"><button id="pickBtn" type="button">Ara butonu ekle</button><small id="btnInfo"></small><button id="clrBtn" class="clr" type="button" aria-label="Tüm ara butonlarını temizle" hidden>Temizle</button></div>
         <div id="targets" class="tlist" hidden></div>
         <div class="row"><label class="grow">ntfy kanalı <input type="text" id="ntfy" placeholder="ör. mhrs-gizli-8x4k" autocomplete="off" spellcheck="false"></label><button id="testNtfy" type="button">Test</button></div>
-        <label><input type="checkbox" id="auto"> Otomatik al</label>
+        <div class="row"><label><input type="checkbox" id="auto"> Otomatik al</label><label>Bekle (sn) <input type="number" id="bookDelay" min="0" max="15"></label></div>
         <label><input type="checkbox" id="dry"> Deneme modu (tıklama yapma)</label>
         <p id="err" role="alert" hidden></p>
         <div class="row"><button id="go" type="button">Başlat</button><button id="cancel" type="button" hidden>Otomatik almayı iptal et</button></div>
@@ -298,6 +299,8 @@
     $('clrWork').hidden = !(cfg.workFrom || cfg.workTo);
     $('minSec').value = cfg.minSec; $('maxSec').value = cfg.maxSec;
     $('auto').checked = cfg.autoBook; $('dry').checked = cfg.dryRun;
+    $('bookDelay').value = cfg.bookDelaySec;
+    $('bookDelay').disabled = !cfg.autoBook || cfg.dryRun;
     $('scopeInfo').textContent = cfg.scopeSel ? 'seçili' : 'tüm sayfa';
     $('clrScope').hidden = !cfg.scopeSel;
     $('btnInfo').textContent = cfg.targets.length ? `${cfg.targets.length} favori seçili` : 'otomatik ("Randevu Ara")';
@@ -602,9 +605,14 @@
 
   const DIALOG_SEL = '[role="dialog"],[aria-modal="true"],.ant-modal,.ant-modal-wrap,.modal,mat-dialog-container,.cdk-overlay-container';
 
+  function isExistingApptDialog(el) {
+    return /iptal\s*edip|zaten\s+.*randevunuz|mevcut\s+randevu|başka\s+bir\s+randevunuz/i.test((el && el.innerText) || '');
+  }
+
   function findDialogConfirm() {
     for (const d of document.querySelectorAll(DIALOG_SEL)) {
       if (!isVisible(d)) continue;
+      if (isExistingApptDialog(d)) return 'EXISTING_APPT';
       for (const b of d.querySelectorAll(CLICKABLE)) {
         if (isVisible(b) && /^(randevuyu\s*(onayla|al)|onayla|randevu\s*al|evet)$/i.test(labelOf(b))) return b;
       }
@@ -670,13 +678,15 @@
   }
 
   async function returnToSearchScreen(allowHistoryFallback = true) {
-    if (findSearchButton()) return;
-    const backBtn = findBackButton();
-    if (backBtn) backBtn.click();
-    else if (allowHistoryFallback) window.history.back();
-    else return;
-    await waitFor(findSearchButton, 4000);
-    await settle(600, 3000);
+    for (let step = 0; step < 2; step++) {
+      if (findSearchButton()) return;
+      const backBtn = findBackButton();
+      if (backBtn) backBtn.click();
+      else if (allowHistoryFallback) window.history.back();
+      else return;
+      await waitFor(() => findSearchButton() || findBackButton(), 3500);
+      await settle(500, 2500);
+    }
   }
 
   /* ================= Döngü ================= */
@@ -707,7 +717,7 @@
 
   function stop(reason) {
     cfg.running = false; save();
-    clearTimeout(timer); backoff = 1;
+    clearTimeout(timer); backoff = 1; waitingOffline = false;
     if (window.AndroidBridge && window.AndroidBridge.setTracking) {
       try { window.AndroidBridge.setTracking(false); } catch (e) { /* yoksay */ }
     }
@@ -764,13 +774,16 @@
     if (el.scrollIntoView) el.scrollIntoView({ block: 'center' });
     el.style.outline = '3px solid #e11';
     if (cfg.dryRun) { log('DENEME: tıklanacak eleman → ' + (labelOf(el) || el.tagName).slice(0, 40)); return 'deneme tamamlandı'; }
-    cancelBook = false; $('cancel').hidden = false;
-    for (let s = 8; s > 0; s--) {
-      setStatus(`otomatik alma ${s} sn`);
-      await sleep(1000);
-      if (cancelBook) { log('Otomatik alma iptal edildi.'); $('cancel').hidden = true; return 'otomatik alma iptal edildi'; }
+    cancelBook = false;
+    if (cfg.bookDelaySec > 0) {
+      $('cancel').hidden = false;
+      for (let s = cfg.bookDelaySec; s > 0; s--) {
+        setStatus(`otomatik alma ${s} sn`);
+        await sleep(1000);
+        if (cancelBook) { log('Otomatik alma iptal edildi.'); $('cancel').hidden = true; return 'otomatik alma iptal edildi'; }
+      }
+      $('cancel').hidden = true;
     }
-    $('cancel').hidden = true;
     el.click();
     await waitFor(() => findHourGroups().length > 0 || findDialogConfirm(), 6000);
     await settle(600, 3500);
@@ -780,8 +793,8 @@
     const pageDates = extractSlots(stripAltHospitalText(document.body ? document.body.innerText || '' : ''));
     const validDates = filterSlots(pageDates, cfg.from || todayISO(), cfg.to);
     if (pageDates.length && !validDates.length) {
-      log(`Uygun tarih kapılmış (ekrandaki en yakın: ${fmt(pageDates[0])}); otomatik alma iptal edildi.`);
-      return 'tarih kapılmış';
+      log(`Uygun tarih kapılmış (ekrandaki en yakın: ${fmt(pageDates[0])}); takibe devam ediliyor.`);
+      return '__RESUME__';
     }
 
     // Saat grubu akordiyonu (> 08:00, > 09:00 ...) varsa uygun saati aç ve dakika slotunu seç.
@@ -801,9 +814,8 @@
         if (pickedSlot) break;
       }
       if (!pickedSlot) {
-        log('Uygun saat diliminde boş dakika bulunamadı; MHRS’de elle seç.');
-        alarm();
-        return 'saat seçimi gerekli';
+        log('Uygun saat diliminde boş dakika kalmamış; takibe devam ediliyor.');
+        return '__RESUME__';
       }
       log('Saat seçildi: ' + labelOf(pickedSlot));
       pickedSlot.click();
@@ -811,6 +823,12 @@
 
     const confirmBtn = await waitFor(findDialogConfirm, 6000);
     if (cancelBook) { log('Otomatik alma iptal edildi.'); return 'otomatik alma iptal edildi'; }
+    if (confirmBtn === 'EXISTING_APPT') {
+      log('Mevcut randevu iptal onayı istendi; MHRS’de elle onayla.');
+      notify('MHRS: elle onay gerekli', 'Mevcut randevuyu iptal etme sorusu çıktı; uygulamayı açıp onayla.', { priority: 'high', tags: 'warning' });
+      alarm();
+      return 'elle onay gerekli';
+    }
     if (!confirmBtn) { log('Onay butonu bulunamadı; MHRS’de elle onayla.'); alarm(); return 'elle onay gerekli'; }
     confirmBtn.click();
     log('Onay tıklandı. Sonucu MHRS’de "Randevularım"dan kontrol et.');
@@ -823,14 +841,36 @@
     const detail = targetName ? `${targetName}: ${list}` : list;
     log('UYGUN: ' + detail);
     notify('MHRS: randevu açıldı!', detail, { priority: 'high', tags: 'calendar,bell' }); alarm();
-    cfg.running = false; save(); clearTimeout(timer);
-    const reason = cfg.autoBook ? await tryBook(scope, matches[0]) : 'eşleşme bulundu';
-    stop(reason);
+    clearTimeout(timer);
+    if (cfg.autoBook) {
+      const reason = await tryBook(scope, matches[0]);
+      if (reason === '__RESUME__' && cfg.running) {
+        await returnToSearchScreen();
+        const sum = `Son kontrol: ${fmtHM(Date.now())} · kapıldı, devam`;
+        setStatus(sum);
+        schedule(false, sum);
+        return;
+      }
+      stop(reason);
+      return;
+    }
+    stop('eşleşme bulundu');
   }
 
   async function cycle() {
     if (!cfg.running || busy) return;
     if (msUntilWorkWindow(cfg.workFrom, cfg.workTo) > 0) return schedule(false);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      if (!waitingOffline) {
+        waitingOffline = true;
+        log('İnternet bağlantısı yok; bağlantı gelince devam edilecek.');
+        pushNativeStatus('İnternet bağlantısı bekleniyor…');
+      }
+      setStatus('internet bekleniyor…');
+      backoff = Math.min(backoff * 2, 4);
+      return schedule(false);
+    }
+    waitingOffline = false;
     busy = true;
     const activeIdx = cfg.targets.length ? (targetIdx % cfg.targets.length) : 0;
     const activeTarget = cfg.targets.length ? cfg.targets[activeIdx] : null;
@@ -939,6 +979,8 @@
     cfg.minSec = Math.max(30, +$('minSec').value || DEFAULTS.minSec);
     cfg.maxSec = Math.max(cfg.minSec + 10, +$('maxSec').value || DEFAULTS.maxSec);
     cfg.autoBook = $('auto').checked; cfg.dryRun = $('dry').checked;
+    const rawDelay = $('bookDelay').value;
+    cfg.bookDelaySec = rawDelay === '' ? DEFAULTS.bookDelaySec : Math.max(0, Math.min(15, Math.round(Number(rawDelay) || 0)));
     const rawNtfy = $('ntfy').value.trim();
     const parsedNtfy = parseNtfyTopic(rawNtfy);
     if (rawNtfy && !parsedNtfy) {
@@ -949,7 +991,7 @@
     save(); render();
     return true;
   };
-  ['from', 'to', 'timeFrom', 'timeTo', 'workFrom', 'workTo', 'minSec', 'maxSec', 'auto', 'dry', 'ntfy'].forEach((id) => $(id).addEventListener('change', readCfg));
+  ['from', 'to', 'timeFrom', 'timeTo', 'workFrom', 'workTo', 'minSec', 'maxSec', 'auto', 'dry', 'bookDelay', 'ntfy'].forEach((id) => $(id).addEventListener('change', readCfg));
   $('wNight').addEventListener('click', () => { $('workFrom').value = '19:00'; $('workTo').value = '09:00'; readCfg(); });
   $('clrWork').addEventListener('click', () => { $('workFrom').value = ''; $('workTo').value = ''; readCfg(); log('Çalışma saati temizlendi (7/24 aktif).'); });
   $('ntfy').addEventListener('input', () => { $('testNtfy').disabled = !parseNtfyTopic($('ntfy').value); });
@@ -1008,8 +1050,24 @@
     schedule(true);
   });
 
+  window.addEventListener('offline', () => {
+    if (cfg.running && !waitingOffline) {
+      waitingOffline = true;
+      setStatus('internet bekleniyor…');
+      log('İnternet bağlantısı kesildi; bekleniyor.');
+    }
+  });
+  window.addEventListener('online', () => {
+    if (cfg.running && waitingOffline) {
+      waitingOffline = false;
+      backoff = 1;
+      log('İnternet bağlantısı geri geldi, takip devam ediyor.');
+      schedule(true);
+    }
+  });
+
   tickTimer = setInterval(() => {
-    if (cfg.running && !busy) setStatus(`çalışıyor · sonraki ${Math.max(0, Math.round((nextAt - Date.now()) / 1000))} sn`);
+    if (cfg.running && !busy && !waitingOffline) setStatus(`çalışıyor · sonraki ${Math.max(0, Math.round((nextAt - Date.now()) / 1000))} sn`);
   }, 1000);
 
   window.__mhrsStop = () => { if (cfg.running) { stop('bildirimden durduruldu'); log('Bildirimden durduruldu.'); } };

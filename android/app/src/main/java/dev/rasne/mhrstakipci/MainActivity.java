@@ -23,10 +23,22 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+
 public class MainActivity extends Activity {
+    private static final String LATEST_RELEASE_API = "https://api.github.com/repos/rasne-dev/mhrs-otomatikrandevu/releases/latest";
+    private static final String LATEST_APK_URL = "https://github.com/rasne-dev/mhrs-otomatikrandevu/releases/latest/download/mhrs-takipci.apk";
+
     private FrameLayout webContainer;
     private WebView webView;
     private Button batteryBtn;
+    private Button updateBtn;
     private String pendingGeoOrigin;
     private GeolocationPermissions.Callback pendingGeoCallback;
 
@@ -86,12 +98,25 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         title.setLayoutParams(titleLp);
 
+        updateBtn = makeBarBtn("Güncelle", "Yeni sürüm APK indir");
+        updateBtn.setVisibility(View.GONE);
+        GradientDrawable updBg = new GradientDrawable();
+        updBg.setColor(Color.parseColor("#D97706"));
+        updBg.setCornerRadius(dp(6));
+        updateBtn.setBackground(updBg);
+        updateBtn.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(LATEST_APK_URL)));
+            } catch (Exception ignored) {}
+        });
+
         batteryBtn = makeBarBtn("Pil İzni", "Arka plan pil iznini aç");
         batteryBtn.setOnClickListener(v -> openBatteryExemption());
 
         bar.addView(backBtn);
         bar.addView(reloadBtn);
         bar.addView(title);
+        bar.addView(updateBtn);
         bar.addView(batteryBtn);
 
         webContainer = new FrameLayout(this);
@@ -103,6 +128,7 @@ public class MainActivity extends Activity {
         root.addView(webContainer);
         setContentView(root);
         root.requestApplyInsets();
+        checkAppUpdate();
     }
 
     private Button makeBarBtn(String label, String contentDesc) {
@@ -241,6 +267,56 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {
             }
         }
+    }
+
+    private void checkAppUpdate() {
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                String curVer = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                conn = (HttpURLConnection) new URL(LATEST_RELEASE_API).openConnection();
+                conn.setRequestMethod("GET");
+                conn.setRequestProperty("Accept", "application/vnd.github+json");
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(5000);
+                if (conn.getResponseCode() != 200) return;
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                }
+                String tag = new JSONObject(sb.toString()).optString("tag_name", "");
+                String remoteVer = tag.startsWith("v") ? tag.substring(1) : tag;
+                if (isNewerVersion(remoteVer, curVer)) {
+                    runOnUiThread(() -> {
+                        if (!isFinishing()) {
+                            updateBtn.setText("v" + remoteVer + " ↑");
+                            updateBtn.setVisibility(View.VISIBLE);
+                        }
+                    });
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }).start();
+    }
+
+    private static boolean isNewerVersion(String remote, String local) {
+        if (remote == null || local == null || remote.isEmpty()) return false;
+        String[] r = remote.split("\\.");
+        String[] l = local.split("\\.");
+        int len = Math.max(r.length, l.length);
+        for (int i = 0; i < len; i++) {
+            int rv = i < r.length ? parseIntSafe(r[i]) : 0;
+            int lv = i < l.length ? parseIntSafe(l[i]) : 0;
+            if (rv != lv) return rv > lv;
+        }
+        return false;
+    }
+
+    private static int parseIntSafe(String s) {
+        try { return Integer.parseInt(s.replaceAll("[^0-9]", "")); } catch (Exception e) { return 0; }
     }
 
     @Override

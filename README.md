@@ -4,7 +4,7 @@ MHRS'de sürekli gittiğin doktor/klinik için belirlediğin tarih aralığında
 
 > **Uyarı:** Bu proje yalnızca **test ve kişisel takip amaçlıdır**. MHRS'nin kendi alarm sistemi ileri bir tarihte randevu göründüğünde kurulamadığı için, sürekli gittiğiniz kendi doktorunuzda yakın tarihte iptal/boşluk açılırsa haberdar olabilmeniz amacıyla hazırlanmıştır. Toplu veya kötüye kullanıma yönelik değildir; kullanım sorumluluğu kullanıcıya aittir.
 >
-> **Durum: 0.2.7 — gerçek MHRS üzerinde test ediliyor.** Önce "Deneme modu" ile dene.
+> **Durum: 0.2.8 — gerçek MHRS üzerinde test ediliyor.** Önce "Deneme modu" ile dene.
 
 ## Kurulum (Adım Adım Tampermonkey)
 
