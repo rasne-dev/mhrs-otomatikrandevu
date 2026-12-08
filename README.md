@@ -47,8 +47,8 @@ Firefox veya Tampermonkey kurmadan doğrudan Android uygulaması olarak kullanab
 4. **Gelişmiş Ayarlar (isteğe bağlı, açılır-kapanır):**
    - **Randevu saati:** Sadece belirli saat aralığındaki randevuları filtreler.
    - **Zamanlayıcı (Baş./Bit.):** Belirlenen saat aralığında (`19:00–09:00` kısayolu var) 30 dk önce hatırlatma bildirimi gönderir, başlangıç saatinde otomatik başlatır (zaten açıksa ellemez) ve bitiş saatinde otomatik durdurur. Elle başlat/durdur her zaman bağımsız çalışır. *(Android uygulamada zamanlayıcının tetiklenmesi için uygulamanın arka planda açık kalması gerekir.)*
-   - **Kontrol aralığı (sn):** Alt sınır `30` sn'dir; hesap güvenliği ve pil için **45–120 sn** (uzun takipte **90–180 sn**) önerilir.
-   - **Günlük limit:** Varsayılan **300 kontrol/gün**; dolunca gece yarısına kadar bekleyip ertesi gün otomatik sıfırlanır (`0` girilirse sınırsız).
+   - **Kontrol aralığı (sn):** Alt sınır `30` sn'dir; MHRS `RNDS1000` sorgu kısıtlamasına takılmamak için varsayılan **120–240 sn** önerilir. Ayrıca her **15 kontrolde** 6–10 dk otomatik dinlenme molası verir; uzun süreli kesintisiz takipte aralığı otomatik genişletir (30+ kontrolde `1.5x`, 60+ kontrolde `2x`).
+   - **Günlük limit:** Varsayılan **200 kontrol/gün**; dolunca gece yarısına kadar bekleyip ertesi gün otomatik sıfırlanır (`0` girilirse sınırsız). Güncelleme yapınca sayaç sıfırlanmaz.
    - **Sonuç alanı seç / `ntfy` kanalı:** İsteğe bağlı alan daraltma ve uzaktan telefon bildirimi.
 5. **▶ Takibi Başlat:** Tarayıcı bildirim izni sorulursa **İzin ver** de. Uygun randevu açıldığında bildirim + sesli alarm gelir.
 

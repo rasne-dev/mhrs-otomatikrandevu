@@ -1,6 +1,6 @@
 // Saf mantık testleri: node test/logic.test.js
 const assert = require('node:assert/strict');
-const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, extractCardSignature, nextTargetIndex, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState } = require('../mhrs-otomatikrandevu.user.js');
+const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs } = require('../mhrs-otomatikrandevu.user.js');
 
 // tarih biçimleri
 assert.deepEqual(extractSlots('Randevu: 12.12.2026 09:30'), [{ iso: '2026-12-12', time: '09:30' }]);
@@ -47,6 +47,10 @@ const rnd4003 = 'Bilgi\nAradığınız kriterlerde uygun randevu bulunmaktadır.
 assert.equal(isAltHospitalText(rnd4003), true);
 assert.equal(isNoResultText(rnd4003), false);
 assert.deepEqual(extractSlots(stripAltHospitalText(rnd4003)), [{ iso: '2026-12-24', time: '' }]);
+// MHRS hız sınırı / aşırı sorgulama (RNDS1000) tespiti
+assert.equal(isRateLimitText('Belirli bir süre içerisinde hayatın olağan akışına aykırı bir şekilde çok fazla randevu sorgulaması yaptınız. Lütfen randevu işleminize Alo 182 hattı arayarak devam ediniz. (RNDS1000)'), true);
+assert.equal(isRateLimitText('Çok fazla istek gönderildi'), true);
+assert.equal(isRateLimitText('Aradığınız kriterlerde uygun randevu bulunamamıştır. (RND4023)'), false);
 // saat aralığı filtresi (saat bilgisi olmayan slotlar korunur)
 const ts = extractSlots('10.12.2026 08:15 · 10.12.2026 09:30 · 10.12.2026 14:00 · 11.12.2026');
 assert.deepEqual(filterSlots(ts, '2026-12-10', '2026-12-11', '08:30', '12:00').map(fmt), ['10.12.2026 09:30', '11.12.2026']);
@@ -98,4 +102,21 @@ assert.equal(dqHit.reached, true);
 assert.equal(dqHit.msUntilMidnight > 59 * 60 * 1000, true);
 assert.equal(dailyQuotaState(300, '2026-12-07', 300, dNow).used, 0); // ertesi gün sıfırlanır
 assert.equal(dailyQuotaState(500, '2026-12-08', 0, dNow).reached, false); // 0 = sınırsız
+// dinlenme molası ve uzun oturum yavaşlatma + karıştırılmış hedef sırası
+const shuf = shuffleIndices(4, () => 0.25);
+assert.deepEqual([...shuf].sort((a, b) => a - b), [0, 1, 2, 3]);
+const pNormal = nextCheckDelayMs(120, 240, 5, 1, () => 0, false);
+assert.equal(pNormal.isBreak, false);
+assert.equal(pNormal.paceMult, 1);
+assert.equal(pNormal.delayMs, 120 * 1000);
+const pBreak = nextCheckDelayMs(120, 240, 14, 1, () => 0, true);
+assert.equal(pBreak.isBreak, true);
+assert.equal(pBreak.delayMs, 360 * 1000);
+const pMid = nextCheckDelayMs(120, 240, 32, 1, () => 0, false);
+assert.equal(pMid.isBreak, false);
+assert.equal(pMid.paceMult, 1.5);
+assert.equal(pMid.delayMs, 180 * 1000);
+const pLong = nextCheckDelayMs(120, 240, 62, 1, () => 0, false);
+assert.equal(pLong.paceMult, 2);
+assert.equal(pLong.delayMs, 240 * 1000);
 console.log('Tüm testler geçti');

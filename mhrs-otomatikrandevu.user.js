@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.3.2
+// @version      0.3.3
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -93,6 +93,11 @@
     return text.replace(/"?Alternatif\s+Hastaneler"?[\s\S]*?(?:randevu\s+alabilirsiniz\.?|\(RND\d+\)|$)/gi, ' ');
   }
 
+  // MHRS hız sınırı / aşırı sorgulama (RNDS1000) uyarı metnini tanır.
+  function isRateLimitText(text) {
+    return /\bRNDS1000\b|olağan\s+akışına\s+aykırı|çok\s+fazla\s+(?:randevu\s+)?(sorgulaması|sorgu|istek|deneme)|erişiminiz\s*(?:geçici\s*olarak\s*)?engellen/i.test(text || '');
+  }
+
   // Favori kartındaki doktor/klinik metnini buton etiketlerinden temizleyerek özetler.
   function extractCardSignature(rawText) {
     if (typeof rawText !== 'string') return '';
@@ -106,6 +111,16 @@
 
   function nextTargetIndex(currentIdx, count) {
     return count > 0 ? (currentIdx + 1) % count : 0;
+  }
+
+  // Çoklu favorilerde robotik 1-2-3-1-2-3 sırası yerine her turda karıştırılmış sıra üretir.
+  function shuffleIndices(count, rnd = Math.random) {
+    const arr = Array.from({ length: Math.max(0, count) }, (_, i) => i);
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
   }
 
   function targetDisplayName(target, idx = 0) {
@@ -200,14 +215,28 @@
     return { today, used, limit: lim, reached, msUntilMidnight };
   }
 
+  // Uzun süreli takipte insan benzeri ritim: her ~12–18 kontrolde 6–10 dk rastgele mola, 30+ kontrolde 1.5x, 60+ kontrolde 2x aralık.
+  function nextCheckDelayMs(minSec, maxSec, sessionChecks, backoff = 1, rnd = Math.random, breakDue = false) {
+    const MAX_MS = 15 * 60 * 1000;
+    const checks = Math.max(0, Math.floor(Number(sessionChecks) || 0));
+    const paceMult = checks >= 60 ? 2 : checks >= 30 ? 1.5 : 1;
+    if ((breakDue || (checks > 0 && checks % 15 === 0 && breakDue !== false)) && backoff === 1) {
+      const breakSec = randInt(360, 600, rnd);
+      return { delayMs: Math.min(breakSec * 1000, MAX_MS), isBreak: true, paceMult };
+    }
+    const baseSec = randInt(minSec, maxSec, rnd);
+    const delayMs = Math.min(Math.round(baseSec * 1000 * paceMult * backoff), MAX_MS);
+    return { delayMs, isBreak: false, paceMult };
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, extractCardSignature, nextTargetIndex, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState };
+    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs };
     return;
   }
 
   /* ================= Ayarlar & durum ================= */
 
-  const DEFAULTS = { from: '', to: '', timeFrom: '', timeTo: '', workFrom: '', workTo: '', lastWorkWarn: '', lastWorkStart: '', lastWorkStop: '', minSec: 45, maxSec: 120, dailyLimit: 300, dailyCount: 0, dailyDate: '', autoBook: false, bookDelaySec: 2, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], ntfyTopic: '', running: false };
+  const DEFAULTS = { from: '', to: '', timeFrom: '', timeTo: '', workFrom: '', workTo: '', lastWorkWarn: '', lastWorkStart: '', lastWorkStop: '', minSec: 120, maxSec: 240, dailyLimit: 200, dailyCount: 0, dailyDate: '', autoBook: false, bookDelaySec: 2, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], ntfyTopic: '', running: false };
   function normalizeCfg(raw) {
     const c = Object.assign({}, DEFAULTS, raw && typeof raw === 'object' ? raw : {});
     c.minSec = Math.max(30, Number(c.minSec) || DEFAULTS.minSec);
@@ -252,7 +281,7 @@
 
   if (document.getElementById('mhrs-takipci-host')) return;
 
-  let timer = null, tickTimer = null, nextAt = 0, backoff = 1, busy = false, cancelBook = false, origTitle = null, cancelActivePick = null, targetIdx = 0, waitingOffline = false;
+  let timer = null, tickTimer = null, nextAt = 0, backoff = 1, busy = false, cancelBook = false, origTitle = null, cancelActivePick = null, targetIdx = 0, targetQueue = [], waitingOffline = false, sessionChecks = 0, nextBreakAt = randInt(12, 18), lastPaceMult = 1;
   const logLines = [];
   const sleep = (ms) => (window.__nativeDelay ? window.__nativeDelay(ms) : new Promise((r) => setTimeout(r, ms)));
   const isVisible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
@@ -380,6 +409,7 @@
             <div class="row between"><small>Günlük limit (0=yok)</small><span class="row"><small id="dailyInfo"></small><input type="number" id="dailyLimit" min="0" max="2000"></span></div>
             <div class="row between"><button id="pickScope" type="button">Sonuç alanı seç</button><span class="row"><small id="scopeInfo"></small><button id="clrScope" class="clr" type="button" aria-label="Sonuç alanını sıfırla" hidden>×</button></span></div>
             <div class="row"><label class="grow"><small>ntfy</small> <input type="text" id="ntfy" placeholder="ör. mhrs-gizli-8x4k" autocomplete="off" spellcheck="false"></label><button id="testNtfy" type="button">Test</button></div>
+            <div class="row between"><small>Önerilen: 120–240 sn · 200/gün</small><button id="resetAdv" class="clr" type="button">Varsayılana döndür</button></div>
           </div>
         </details>
         <p id="err" role="alert" hidden></p>
@@ -730,7 +760,7 @@
     if ([...document.querySelectorAll('input[type="password"]')].some(isVisible)) return 'Giriş ekranı göründü (oturum düşmüş olabilir)';
     const t = document.body ? document.body.innerText || '' : '';
     if (/robot\s*değil|güvenlik\s*doğrulama/i.test(t)) return 'Güvenlik doğrulaması istendi';
-    if (/çok\s*fazla\s*(istek|deneme)|erişiminiz\s*(geçici\s*olarak\s*)?engellen/i.test(t)) return 'Hız sınırı / erişim engeli mesajı';
+    if (isRateLimitText(t)) return 'MHRS sorgu kısıtlaması (RNDS1000) — hesabı bir süre dinlendirip aralığı artır';
     if (/oturum(unuz)?\s*(süresi|sonlan|zaman\s*aşım)/i.test(t)) return 'Oturum süresi doldu';
     return '';
   }
@@ -847,6 +877,7 @@
     const dq = dailyQuotaState(cfg.dailyCount, cfg.dailyDate, cfg.dailyLimit);
     cfg.dailyDate = dq.today;
     cfg.dailyCount = dq.used + 1;
+    sessionChecks++;
     save();
     render();
   }
@@ -855,12 +886,33 @@
     clearTimeout(timer);
     if (!cfg.running) return;
     const dq = dailyQuotaState(cfg.dailyCount, cfg.dailyDate, cfg.dailyLimit);
-    const delay = dq.reached
-      ? Math.min(dq.msUntilMidnight, 10 * 60 * 1000)
-      : Math.min(first ? 4000 : randInt(cfg.minSec, cfg.maxSec) * 1000 * backoff, 15 * 60 * 1000);
+    let delay;
+    let isBreak = false;
+    if (dq.reached) {
+      delay = Math.min(dq.msUntilMidnight, 10 * 60 * 1000);
+    } else if (first) {
+      delay = 4000;
+    } else {
+      const breakDue = sessionChecks >= nextBreakAt;
+      const pace = nextCheckDelayMs(cfg.minSec, cfg.maxSec, sessionChecks, backoff, Math.random, breakDue);
+      delay = pace.delayMs;
+      isBreak = pace.isBreak;
+      if (isBreak) {
+        nextBreakAt = sessionChecks + randInt(12, 18);
+      }
+      if (pace.paceMult > lastPaceMult) {
+        lastPaceMult = pace.paceMult;
+        log(`Uzun süreli takip: kontrol aralığı otomatik genişletildi (${pace.paceMult}x).`);
+      }
+      if (isBreak) {
+        log(`Dinlenme molası (${sessionChecks}. kontrol): ~${Math.max(1, Math.round(delay / 60000))} dk sonra devam edilecek.`);
+      }
+    }
     nextAt = Date.now() + delay;
     if (dq.reached) {
       setStatus(`günlük limit doldu (${dq.used}/${dq.limit})`);
+    } else if (isBreak) {
+      pushNativeStatus(`Dinlenme molası · Sonraki ~${fmtHM(nextAt)}`);
     } else if (summary) {
       pushNativeStatus(`${summary} · Sonraki ~${fmtHM(nextAt)}`);
     } else if (first) {
@@ -877,7 +929,7 @@
 
   function stop(reason) {
     cfg.running = false; save();
-    clearTimeout(timer); backoff = 1; waitingOffline = false;
+    clearTimeout(timer); backoff = 1; waitingOffline = false; sessionChecks = 0; nextBreakAt = randInt(12, 18); lastPaceMult = 1; targetQueue = [];
     if (window.AndroidBridge && window.AndroidBridge.setTracking) {
       try { window.AndroidBridge.setTracking(false); } catch (e) { /* yoksay */ }
     }
@@ -1047,11 +1099,22 @@
     }
     waitingOffline = false;
     busy = true;
-    const activeIdx = cfg.targets.length ? (targetIdx % cfg.targets.length) : 0;
+    const pickQueuedIdx = () => {
+      if (cfg.targets.length <= 1) return 0;
+      targetQueue = targetQueue.filter((i) => i >= 0 && i < cfg.targets.length);
+      if (!targetQueue.length) targetQueue = shuffleIndices(cfg.targets.length);
+      return targetQueue[0];
+    };
+    const activeIdx = pickQueuedIdx();
     const activeTarget = cfg.targets.length ? cfg.targets[activeIdx] : null;
     const targetName = cfg.targets.length > 1 ? targetDisplayName(activeTarget, activeIdx) : '';
     const prefix = targetName ? `[${activeIdx + 1}/${cfg.targets.length}] ${targetName} · ` : '';
-    const advanceTarget = () => { if (cfg.targets.length > 1) targetIdx = nextTargetIndex(activeIdx, cfg.targets.length); };
+    const advanceTarget = () => {
+      if (cfg.targets.length > 1) {
+        targetQueue.shift();
+        targetIdx = targetQueue.length ? targetQueue[0] : nextTargetIndex(activeIdx, cfg.targets.length);
+      }
+    };
     setStatus(targetName ? `kontrol: ${targetName}…` : 'kontrol ediliyor…');
     try {
       let b = detectBlock();
@@ -1178,6 +1241,19 @@
   ['from', 'to', 'timeFrom', 'timeTo', 'workFrom', 'workTo', 'minSec', 'maxSec', 'dailyLimit', 'auto', 'bookDelay', 'ntfy'].forEach((id) => $(id).addEventListener('change', readCfg));
   $('wNight').addEventListener('click', () => { $('workFrom').value = '19:00'; $('workTo').value = '09:00'; readCfg(); log('Zamanlayıcı ayarlandı: 19:00–09:00.'); });
   $('clrWork').addEventListener('click', () => { $('workFrom').value = ''; $('workTo').value = ''; readCfg(); log('Zamanlayıcı kapatıldı.'); });
+  $('resetAdv').addEventListener('click', () => {
+    if (!window.confirm('Sıklık, günlük limit, saat ve zamanlayıcı ayarları varsayılana döndürülsün mü? (Favori listen ve günlük sayacın korunur.)')) return;
+    cfg.minSec = DEFAULTS.minSec;
+    cfg.maxSec = DEFAULTS.maxSec;
+    cfg.dailyLimit = DEFAULTS.dailyLimit;
+    cfg.timeFrom = ''; cfg.timeTo = '';
+    cfg.workFrom = ''; cfg.workTo = '';
+    cfg.scopeSel = '';
+    cfg.autoBook = DEFAULTS.autoBook;
+    cfg.bookDelaySec = DEFAULTS.bookDelaySec;
+    save(); render(); syncNativeSchedule();
+    log(`Ayarlar varsayılana döndürüldü (${cfg.minSec}–${cfg.maxSec} sn, günlük limit ${cfg.dailyLimit}).`);
+  });
   $('ntfy').addEventListener('input', () => { $('testNtfy').disabled = !parseNtfyTopic($('ntfy').value); });
   $('testNtfy').addEventListener('click', async () => {
     if (!readCfg() || !cfg.ntfyTopic) return;
