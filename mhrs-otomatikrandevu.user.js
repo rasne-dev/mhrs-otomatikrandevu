@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.2.8
+// @version      0.2.9
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -196,53 +196,116 @@
   const root = host.attachShadow({ mode: 'open' });
   root.innerHTML = `
     <style>
-      .box{position:fixed;right:12px;bottom:12px;width:296px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);overflow-y:auto;z-index:2147483647;font:12px/1.4 system-ui,sans-serif;background:#fff;color:#111;border:1px solid #999;border-radius:8px;box-shadow:0 4px 16px #0004;box-sizing:border-box}
-      .box.min{right:0;bottom:76px;width:auto;overflow:hidden;border-right:none;border-radius:14px 0 0 14px}
-      .box.min .hd{border-bottom:none;padding:5px 7px;gap:5px;cursor:pointer}
+      .box{position:fixed;right:10px;bottom:10px;width:320px;max-width:calc(100vw - 20px);max-height:calc(100vh - 20px);overflow-y:auto;z-index:2147483647;font:12.5px/1.4 system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;border:1px solid #cbd5e1;border-radius:14px;box-shadow:0 10px 28px rgba(15,23,42,.22);box-sizing:border-box}
+      .box.min{right:0;bottom:76px;width:auto;overflow:hidden;border-right:none;border-radius:16px 0 0 16px;background:#0f766e;color:#fff;border-color:#0f766e}
+      .box.min .hd{border-bottom:none;padding:6px 8px;gap:6px;cursor:pointer}
       .box.min .hd b,.box.min #st,.box.min #bd,[hidden]{display:none !important}
-      .dot{width:8px;height:8px;border-radius:50%;background:#888;flex:none}
-      .dot.on{background:#16a34a}
-      .dot.pick{background:#2563eb}
+      .dot{width:8px;height:8px;border-radius:50%;background:#cbd5e1;flex:none}
+      .dot.on{background:#4ade80;box-shadow:0 0 0 2px rgba(74,222,128,.35)}
+      .dot.pick{background:#60a5fa}
       .box:not(.min) .dot{display:none}
       .box *{box-sizing:border-box}
-      @media (prefers-color-scheme:dark){.box{background:#1d1f23;color:#eee;border-color:#555}input,button{background:#2a2d33;color:#eee;border:1px solid #555;border-radius:4px}button:hover:not(:disabled){background:#353942}}
-      .hd{display:flex;gap:6px;align-items:center;padding:6px 8px;border-bottom:1px solid #8884}
-      .hd b{white-space:nowrap}#st{flex:1;min-width:0;font-size:11px;opacity:.85;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-      #bd{padding:8px;display:grid;gap:6px}
+      .hd{display:flex;gap:8px;align-items:center;padding:9px 10px;background:#0f766e;color:#fff;border-radius:13px 13px 0 0}
+      .hd b{white-space:nowrap;font-size:13px;font-weight:600;letter-spacing:.1px}
+      .hd b small{font-weight:500;opacity:.85;font-size:11px;margin-left:3px}
+      #st{flex:1;min-width:0;font-size:11px;background:rgba(255,255,255,.16);padding:2px 7px;border-radius:999px;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      #tg{background:rgba(255,255,255,.18);color:#fff;border:none;border-radius:8px;padding:3px 8px;font-size:12px;line-height:1.2}
+      #tg:hover{background:rgba(255,255,255,.28)}
+      #bd{padding:9px;display:grid;gap:8px}
+      .card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:8px 9px;display:grid;gap:6px}
+      .ctitle{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;font-weight:600;color:#475569;text-transform:uppercase;letter-spacing:.3px}
+      .grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+      .field{display:grid;gap:2px;font-size:11px;color:#475569}
       .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-      label{display:flex;gap:4px;align-items:center}
-      input[type=date],input[type=time],input[type=number],input[type=text]{font:inherit;padding:2px 4px;max-width:100%}input[type=number]{width:56px}
+      .between{justify-content:space-between}
+      label{display:flex;gap:5px;align-items:center}
+      input[type=date],input[type=time],input[type=number],input[type=text]{font:inherit;font-size:12px;padding:5px 7px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;color:#0f172a;width:100%;min-width:0}
+      input[type=number]{width:62px;text-align:center}
+      input[type=checkbox]{accent-color:#0f766e;width:15px;height:15px;margin:0}
       .grow{flex:1;min-width:0}
       #ntfy{flex:1;min-width:0}
-      button{font:inherit;padding:3px 8px;cursor:pointer}
-      button:disabled{opacity:.55;cursor:not-allowed}
-      button:focus-visible,input:focus-visible{outline:2px solid #08f;outline-offset:1px}
-      .clr{padding:1px 6px;font-size:11px;line-height:1.2}
-      .tlist{display:grid;gap:3px;font-size:11px}
-      .titem{display:flex;gap:4px;align-items:center;background:#8881;padding:2px 5px;border-radius:4px}
-      .titem span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-      #go{font-weight:600}
-      #err{color:#c62828;font-size:11px;margin:0}
-      @media (prefers-color-scheme:dark){#err{color:#ff8a80}}
-      pre{margin:0;max-height:120px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:11px/1.35 ui-monospace,monospace;background:#8881;padding:4px;border-radius:4px}
-      small{opacity:.8}
+      button{font:inherit;font-size:12px;padding:5px 9px;border:1px solid #cbd5e1;border-radius:7px;background:#f1f5f9;color:#0f172a;cursor:pointer;transition:background .15s}
+      button:hover:not(:disabled){background:#e2e8f0}
+      button:disabled{opacity:.5;cursor:not-allowed}
+      button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid #0f766e;outline-offset:1px}
+      .chips{display:flex;gap:4px;flex-wrap:wrap}
+      .chips button{flex:1;padding:4px 6px;font-size:11px;border-radius:999px;background:#f0fdfa;border-color:#99f6e4;color:#0f766e;font-weight:500;white-space:nowrap}
+      .chips button:hover:not(:disabled){background:#ccfbf1}
+      .btn-add{width:100%;background:#f0fdfa;border:1px dashed #14b8a6;color:#0f766e;font-weight:600;padding:6px 8px}
+      .btn-add:hover:not(:disabled){background:#ccfbf1}
+      .clr{padding:2px 7px;font-size:11px;line-height:1.2;border-radius:6px}
+      .tlist{display:grid;gap:4px;font-size:11.5px}
+      .titem{display:flex;gap:6px;align-items:center;background:#f1f5f9;border:1px solid #e2e8f0;padding:4px 7px;border-radius:7px}
+      .titem span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+      details.adv summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;font-size:11.5px;font-weight:600;color:#475569;user-select:none}
+      details.adv summary::-webkit-details-marker{display:none}
+      details.adv summary::after{content:'▾';font-size:12px;transition:transform .15s}
+      details.adv[open] summary::after{transform:rotate(180deg)}
+      .adv-body{display:grid;gap:7px;padding-top:6px;border-top:1px solid #e2e8f0;margin-top:4px}
+      #go{width:100%;padding:9px 12px;border:none;border-radius:9px;background:#0f766e;color:#fff;font-size:13px;font-weight:600;letter-spacing:.2px}
+      #go:hover:not(:disabled){background:#115e59}
+      #go.stop{background:#dc2626}
+      #go.stop:hover:not(:disabled){background:#b91c1c}
+      #cancel{width:100%;padding:7px 10px;border:none;border-radius:8px;background:#f59e0b;color:#fff;font-weight:600}
+      #err{color:#dc2626;background:#fef2f2;border:1px solid #fecaca;padding:5px 8px;border-radius:7px;font-size:11.5px;margin:0}
+      pre{margin:0;max-height:105px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:11px/1.4 ui-monospace,monospace;background:#0f172a;color:#e2e8f0;padding:7px 8px;border-radius:8px}
+      small{opacity:.8;font-size:11px}
+      @media (prefers-color-scheme:dark){
+        .box{background:#0f172a;color:#e2e8f0;border-color:#334155}
+        .card{background:#1e293b;border-color:#334155}
+        .ctitle,.field,details.adv summary{color:#94a3b8}
+        input[type=date],input[type=time],input[type=number],input[type=text]{background:#0f172a;color:#f1f5f9;border-color:#475569}
+        button{background:#334155;color:#f1f5f9;border-color:#475569}
+        button:hover:not(:disabled){background:#475569}
+        .chips button,.btn-add{background:#134e4a;border-color:#0d9488;color:#99f6e4}
+        .titem{background:#0f172a;border-color:#334155}
+        .adv-body{border-top-color:#334155}
+        #err{background:#450a0a;border-color:#991b1b;color:#fca5a5}
+      }
     </style>
     <div class="box" id="box" role="region" aria-label="MHRS Randevu Takipçisi">
       <div class="hd" id="hd"><span class="dot" id="dot" aria-hidden="true"></span><b>MHRS Takipçi <small id="ver"></small></b><span id="st" role="status" aria-live="polite">durdu</span><button id="tg" type="button" aria-label="Paneli gizle" aria-expanded="true">▶</button></div>
       <div id="bd">
-        <div class="row"><label>Başlangıç <input type="date" id="from"></label><label>Bitiş <input type="date" id="to"></label></div>
-        <div class="row"><button id="d1" type="button">Yarına kadar</button><button id="d3" type="button">3 gün</button><button id="d5" type="button">5 gün</button><button id="d7" type="button">7 gün</button></div>
-        <div class="row"><label>Saat <input type="time" id="timeFrom"></label><label>– <input type="time" id="timeTo"></label></div>
-        <div class="row"><label>Çalışma <input type="time" id="workFrom"></label><label>– <input type="time" id="workTo"></label><button id="wNight" type="button">19:00–09:00</button><button id="clrWork" class="clr" type="button" aria-label="Çalışma saatini temizle" hidden>×</button></div>
-        <div class="row"><label>Kontrol aralığı (sn) <input type="number" id="minSec" min="30"> – <input type="number" id="maxSec" min="40"></label></div>
-        <div class="row"><button id="pickScope" type="button">Sonuç alanı seç</button><small id="scopeInfo"></small><button id="clrScope" class="clr" type="button" aria-label="Sonuç alanını sıfırla" hidden>×</button></div>
-        <div class="row"><button id="pickBtn" type="button">Ara butonu ekle</button><small id="btnInfo"></small><button id="clrBtn" class="clr" type="button" aria-label="Tüm ara butonlarını temizle" hidden>Temizle</button></div>
-        <div id="targets" class="tlist" hidden></div>
-        <div class="row"><label class="grow">ntfy kanalı <input type="text" id="ntfy" placeholder="ör. mhrs-gizli-8x4k" autocomplete="off" spellcheck="false"></label><button id="testNtfy" type="button">Test</button></div>
-        <div class="row"><label><input type="checkbox" id="auto"> Otomatik al</label><label>Bekle (sn) <input type="number" id="bookDelay" min="0" max="15"></label></div>
-        <label><input type="checkbox" id="dry"> Deneme modu (tıklama yapma)</label>
+        <div class="card">
+          <div class="ctitle"><span>Tarih Aralığı</span></div>
+          <div class="grid2">
+            <label class="field">Başlangıç<input type="date" id="from"></label>
+            <label class="field">Bitiş<input type="date" id="to"></label>
+          </div>
+          <div class="chips"><button id="d1" type="button">Yarına kadar</button><button id="d3" type="button">3 gün</button><button id="d5" type="button">5 gün</button><button id="d7" type="button">7 gün</button></div>
+        </div>
+        <div class="card">
+          <div class="ctitle"><span>Takip Listesi</span><span class="row"><small id="btnInfo"></small><button id="clrBtn" class="clr" type="button" aria-label="Tüm ara butonlarını temizle" hidden>Temizle</button></span></div>
+          <div id="targets" class="tlist" hidden></div>
+          <button id="pickBtn" class="btn-add" type="button">+ Favori / Ara butonu ekle</button>
+        </div>
+        <div class="card">
+          <div class="row between">
+            <label><input type="checkbox" id="auto"> <b>Otomatik al</b></label>
+            <label><small>Bekle (sn)</small> <input type="number" id="bookDelay" min="0" max="15"></label>
+          </div>
+          <label><input type="checkbox" id="dry"> Deneme modu (tıklama yapma)</label>
+        </div>
+        <details class="card adv">
+          <summary id="advSum">Gelişmiş Ayarlar (Saat, Sıklık, Bildirim)</summary>
+          <div class="adv-body">
+            <div class="grid2">
+              <label class="field">Randevu Saati (Baş.)<input type="time" id="timeFrom"></label>
+              <label class="field">Randevu Saati (Bit.)<input type="time" id="timeTo"></label>
+            </div>
+            <div class="grid2">
+              <label class="field">Çalışma (Baş.)<input type="time" id="workFrom"></label>
+              <label class="field">Çalışma (Bit.)<input type="time" id="workTo"></label>
+            </div>
+            <div class="row"><button id="wNight" type="button">19:00–09:00</button><button id="clrWork" class="clr" type="button" aria-label="Çalışma saatini temizle" hidden>7/24 Yap ×</button></div>
+            <div class="row between"><small>Kontrol aralığı (sn)</small><span class="row"><input type="number" id="minSec" min="30"> – <input type="number" id="maxSec" min="40"></span></div>
+            <div class="row between"><button id="pickScope" type="button">Sonuç alanı seç</button><span class="row"><small id="scopeInfo"></small><button id="clrScope" class="clr" type="button" aria-label="Sonuç alanını sıfırla" hidden>×</button></span></div>
+            <div class="row"><label class="grow"><small>ntfy</small> <input type="text" id="ntfy" placeholder="ör. mhrs-gizli-8x4k" autocomplete="off" spellcheck="false"></label><button id="testNtfy" type="button">Test</button></div>
+          </div>
+        </details>
         <p id="err" role="alert" hidden></p>
-        <div class="row"><button id="go" type="button">Başlat</button><button id="cancel" type="button" hidden>Otomatik almayı iptal et</button></div>
+        <button id="go" type="button">▶ Takibi Başlat</button>
+        <button id="cancel" type="button" hidden>Otomatik almayı iptal et</button>
         <pre id="log" aria-live="polite"></pre>
       </div>
     </div>`;
@@ -335,9 +398,16 @@
     });
     $('ntfy').value = cfg.ntfyTopic;
     $('testNtfy').disabled = !cfg.ntfyTopic;
-    $('go').textContent = cfg.running ? 'Durdur' : 'Başlat';
+    $('go').textContent = cfg.running ? '■ Takibi Durdur' : '▶ Takibi Başlat';
+    $('go').classList.toggle('stop', cfg.running);
     $('dot').classList.toggle('on', cfg.running);
     $('dry').disabled = !cfg.autoBook;
+    const advTags = [];
+    if (cfg.timeFrom || cfg.timeTo) advTags.push(`Saat ${cfg.timeFrom || '00:00'}–${cfg.timeTo || '23:59'}`);
+    if (cfg.workFrom && cfg.workTo) advTags.push(`Çalışma ${cfg.workFrom}–${cfg.workTo}`);
+    if (cfg.ntfyTopic) advTags.push('ntfy');
+    if (cfg.scopeSel) advTags.push('Alan');
+    $('advSum').textContent = advTags.length ? `Gelişmiş Ayarlar (${advTags.join(' · ')})` : 'Gelişmiş Ayarlar (Saat, Sıklık, Bildirim)';
     validateRange();
   }
 
@@ -747,14 +817,14 @@
     return !!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.classList.contains('ant-btn-disabled') || el.classList.contains('disabled'));
   }
 
-  // "Randevu Al" ekranındaki saat grubu başlıklarını (> 08:00, > 09:00 ...) bulur.
+  // "Randevu Al" ekranındaki saat grubu başlıklarını (> 08:00, > 09:00 ...) bulur (iç içe çift eşleşmeleri eler).
   function findHourGroups() {
-    const headers = [...document.querySelectorAll('.ant-collapse-header, [role="button"], button, div')].filter((el) => {
+    const raw = [...document.querySelectorAll('.ant-collapse-header, [role="button"], button, div')].filter((el) => {
       if (!isVisible(el) || isDisabledEl(el) || el.closest('#mhrs-takipci-host, header, nav')) return false;
       const t = (el.innerText || '').trim();
       return TIME_ONLY_RE.test(t) && (el.classList.contains('ant-collapse-header') || el.matches('[role="button"],button') || el.querySelector('.anticon-right, .anticon-down, svg'));
     });
-    return headers;
+    return raw.filter((el) => !raw.some((other) => other !== el && other.contains(el)));
   }
 
   // Açılan saat grubunun içindeki ilk müsait dakika butonunu (ör. 09:10) bulur.
@@ -801,7 +871,9 @@
     const groups = findHourGroups();
     if (groups.length) {
       const matchingGroups = groups.filter((g) => {
-        const hh = ((g.innerText || '').trim().slice(0, 2));
+        const m = TIME_ONLY_RE.exec((g.innerText || '').trim());
+        if (!m) return false;
+        const hh = pad(+m[1]);
         if (cfg.timeFrom && hh < cfg.timeFrom.slice(0, 2)) return false;
         if (cfg.timeTo && hh > cfg.timeTo.slice(0, 2)) return false;
         return true;
@@ -831,6 +903,14 @@
     }
     if (!confirmBtn) { log('Onay butonu bulunamadı; MHRS’de elle onayla.'); alarm(); return 'elle onay gerekli'; }
     confirmBtn.click();
+    // 1. onay sonrası mevcut randevu iptali için 2. bir uyarı penceresi çıkarsa kullanıcıyı uyar.
+    const secondPrompt = await waitFor(() => findDialogConfirm() === 'EXISTING_APPT', 2000);
+    if (secondPrompt) {
+      log('Mevcut randevu iptal onayı istendi; MHRS’de elle onayla.');
+      notify('MHRS: elle onay gerekli', 'Mevcut randevuyu iptal etme sorusu çıktı; uygulamayı açıp onayla.', { priority: 'high', tags: 'warning' });
+      alarm();
+      return 'elle onay gerekli';
+    }
     log('Onay tıklandı. Sonucu MHRS’de "Randevularım"dan kontrol et.');
     alarm(3);
     return 'otomatik alma denendi';

@@ -3,6 +3,7 @@ package dev.rasne.mhrstakipci;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -21,7 +22,9 @@ import android.webkit.WebView;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.json.JSONObject;
 
@@ -113,11 +116,15 @@ public class MainActivity extends Activity {
         batteryBtn = makeBarBtn("Pil İzni", "Arka plan pil iznini aç");
         batteryBtn.setOnClickListener(v -> openBatteryExemption());
 
+        Button menuBtn = makeBarBtn("⋮", "Uygulama menüsü");
+        menuBtn.setOnClickListener(this::showAppMenu);
+
         bar.addView(backBtn);
         bar.addView(reloadBtn);
         bar.addView(title);
         bar.addView(updateBtn);
         bar.addView(batteryBtn);
+        bar.addView(menuBtn);
 
         webContainer = new FrameLayout(this);
         webContainer.setBackgroundColor(Color.WHITE);
@@ -128,7 +135,7 @@ public class MainActivity extends Activity {
         root.addView(webContainer);
         setContentView(root);
         root.requestApplyInsets();
-        checkAppUpdate();
+        checkAppUpdate(false);
     }
 
     private Button makeBarBtn(String label, String contentDesc) {
@@ -191,6 +198,11 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (pendingGeoCallback != null) {
+            pendingGeoCallback.invoke(pendingGeoOrigin, false, false);
+            pendingGeoCallback = null;
+            pendingGeoOrigin = null;
+        }
         if (webView != null && webView.getParent() == webContainer) {
             webContainer.removeView(webView);
         }
@@ -269,7 +281,62 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void checkAppUpdate() {
+    private void showAppMenu(View anchor) {
+        PopupMenu pm = new PopupMenu(this, anchor);
+        pm.getMenu().add(0, 1, 0, "Güncelleme kontrol et");
+        pm.getMenu().add(0, 2, 1, "Bildirim & Alarm testi");
+        pm.getMenu().add(0, 3, 2, "Pil & Uygulama ayarları");
+        pm.getMenu().add(0, 4, 3, "MHRS Ana Sayfa");
+        pm.getMenu().add(0, 5, 4, "Hakkında / Sürüm");
+        pm.setOnMenuItemClickListener(item -> {
+            switch (item.getItemId()) {
+                case 1:
+                    Toast.makeText(this, "Güncelleme kontrol ediliyor…", Toast.LENGTH_SHORT).show();
+                    checkAppUpdate(true);
+                    return true;
+                case 2:
+                    TrackerService.sendAlert(this, "MHRS Takipçi Test", "Sesli alarm ve saat bildirimi testi.", true);
+                    return true;
+                case 3:
+                    openAppDetails();
+                    return true;
+                case 4:
+                    if (webView != null) webView.loadUrl("https://mhrs.gov.tr/vatandas/#/");
+                    return true;
+                case 5:
+                    showAboutDialog();
+                    return true;
+                default:
+                    return false;
+            }
+        });
+        pm.show();
+    }
+
+    private void openAppDetails() {
+        try {
+            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            i.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Exception ignored) {}
+    }
+
+    private void showAboutDialog() {
+        String curVer = "?";
+        try { curVer = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) {}
+        new AlertDialog.Builder(this)
+                .setTitle("MHRS Takipçi v" + curVer)
+                .setMessage("Yalnızca kişisel takip ve test amaçlıdır.\nKişisel veriler cihaz dışına gönderilmez.")
+                .setPositiveButton("Tamam", null)
+                .setNeutralButton("GitHub", (d, w) -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/rasne-dev/mhrs-otomatikrandevu/releases")));
+                    } catch (Exception ignored) {}
+                })
+                .show();
+    }
+
+    private void checkAppUpdate(boolean manual) {
         new Thread(() -> {
             HttpURLConnection conn = null;
             try {
@@ -277,9 +344,13 @@ public class MainActivity extends Activity {
                 conn = (HttpURLConnection) new URL(LATEST_RELEASE_API).openConnection();
                 conn.setRequestMethod("GET");
                 conn.setRequestProperty("Accept", "application/vnd.github+json");
+                conn.setRequestProperty("User-Agent", "MhrsTakipci/" + curVer);
                 conn.setConnectTimeout(5000);
                 conn.setReadTimeout(5000);
-                if (conn.getResponseCode() != 200) return;
+                if (conn.getResponseCode() != 200) {
+                    if (manual) runOnUiThread(() -> Toast.makeText(this, "Güncelleme sunucusuna ulaşılamadı.", Toast.LENGTH_SHORT).show());
+                    return;
+                }
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
                     String line;
@@ -289,13 +360,26 @@ public class MainActivity extends Activity {
                 String remoteVer = tag.startsWith("v") ? tag.substring(1) : tag;
                 if (isNewerVersion(remoteVer, curVer)) {
                     runOnUiThread(() -> {
-                        if (!isFinishing()) {
+                        if (!isFinishing() && !isDestroyed()) {
                             updateBtn.setText("v" + remoteVer + " ↑");
                             updateBtn.setVisibility(View.VISIBLE);
+                            if (manual) {
+                                new AlertDialog.Builder(this)
+                                        .setTitle("Yeni Sürüm: v" + remoteVer)
+                                        .setMessage("Yüklü sürüm: v" + curVer + "\nYeni APK'yı indirmek ister misin?")
+                                        .setPositiveButton("İndir", (d, w) -> {
+                                            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(LATEST_APK_URL))); } catch (Exception ignored) {}
+                                        })
+                                        .setNegativeButton("Sonra", null)
+                                        .show();
+                            }
                         }
                     });
+                } else if (manual) {
+                    runOnUiThread(() -> Toast.makeText(this, "Zaten en güncel sürüm yüklü (v" + curVer + ").", Toast.LENGTH_SHORT).show());
                 }
             } catch (Exception ignored) {
+                if (manual) runOnUiThread(() -> Toast.makeText(this, "Güncelleme kontrol edilemedi.", Toast.LENGTH_SHORT).show());
             } finally {
                 if (conn != null) conn.disconnect();
             }

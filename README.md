@@ -4,7 +4,7 @@ MHRS'de sürekli gittiğin doktor/klinik için belirlediğin tarih aralığında
 
 > **Uyarı:** Bu proje yalnızca **test ve kişisel takip amaçlıdır**. MHRS'nin kendi alarm sistemi ileri bir tarihte randevu göründüğünde kurulamadığı için, sürekli gittiğiniz kendi doktorunuzda yakın tarihte iptal/boşluk açılırsa haberdar olabilmeniz amacıyla hazırlanmıştır. Toplu veya kötüye kullanıma yönelik değildir; kullanım sorumluluğu kullanıcıya aittir.
 >
-> **Durum: 0.2.8 — gerçek MHRS üzerinde test ediliyor.** Önce "Deneme modu" ile dene.
+> **Durum: 0.2.9 — gerçek MHRS üzerinde test ediliyor.** Önce "Deneme modu" ile dene.
 
 ## Kurulum (Adım Adım Tampermonkey)
 
@@ -22,8 +22,9 @@ MHRS'de sürekli gittiğin doktor/klinik için belirlediğin tarih aralığında
 Firefox veya Tampermonkey kurmadan doğrudan Android uygulaması olarak kullanabilirsin:
 1. Son sürümden [mhrs-takipci.apk](https://github.com/rasne-dev/mhrs-otomatikrandevu/releases/latest/download/mhrs-takipci.apk) dosyasını indirip kur (Android "Bilinmeyen kaynaklar" izni isterse onayla).
 2. Uygulamayı açınca bildirim iznine **İzin ver** de ve üst bardaki **Pil İzni** butonuna 1 kez basıp pil optimizasyonundan muaf tut.
-3. Uygulama içinde `mhrs.gov.tr/vatandas` açılır; giriş yapıp **Favoriler** ekranında panelden **Ara butonu seç** → **Başlat** de.
-4. Takip başladığında üstte kalıcı bildirim (`MHRS Takipçi aktif`) görünür; uygulamayı arka plana atsan veya ekranı kapatsan bile kontrol sürer ve randevu açılınca sesli/titreşimli Android bildirimi gelir.
+3. Uygulama içinde `mhrs.gov.tr/vatandas` açılır; giriş yapıp **Favoriler** ekranında panelden **+ Favori / Ara butonu ekle** → **▶ Takibi Başlat** de.
+4. Takip başladığında üstte kalıcı bildirim (`MHRS Takipçi aktif`) görünür; uygulamayı arka plana atsan veya ekranı kapatsan bile kontrol sürer. Uygun randevu açılınca **4 sn sesli alarm** + titreşimli Android bildirimi gelir.
+5. Üst yeşil çubuktaki **`⋮` menüden** güncelleme kontrolü yapabilir, **Bildirim & Alarm testi** çalıştırabilir veya pil/uygulama ayarlarına tek tıkla gidebilirsin. *(Akıllı saat kullanıyorsan — ör. Huawei Sağlık — saat uygulamasının Bildirimler listesinden "MHRS Takipçi"yi açmayı unutma. İsteğe bağlı konum izni yalnızca `mhrs.gov.tr` için verilir.)*
 
 ### Telefon (Android — Firefox + Tampermonkey)
 > Android Chrome ve Brave eklenti desteklemez; **Firefox** (veya Microsoft Edge) gerekir.
@@ -35,16 +36,20 @@ Firefox veya Tampermonkey kurmadan doğrudan Android uygulaması olarak kullanab
 ## Önerilen Ayarlar ve Kullanım
 
 1. `mhrs.gov.tr`'ye kendin giriş yap.
-   - **Favoriler (tek veya çoklu bölüm/doktor):** Takip etmek istediğin doktorları/klinikleri **Favoriler**'e ekle, Favoriler ekranında **"Ara butonu ekle"** ile istediğin kartların mavi **"Randevu Al"** butonlarını ekle (birden fazla eklersen sırayla kontrol eder).
-   - **Genel Arama (tek bölüm/doktor):** Filtreleri seçip favori listesi boşken doğrudan **Başlat** diyebilirsin (otomatik `"Randevu Ara"` butonunu bulur ve geri dönünce filtreler korunur).
+   - **Favoriler (tek veya çoklu bölüm/doktor):** Takip etmek istediğin doktorları/klinikleri **Favoriler**'e ekle, Favoriler ekranında **"+ Favori / Ara butonu ekle"** ile istediğin kartların mavi **"Randevu Al"** butonlarını ekle (birden fazla eklersen sırayla kontrol eder).
+   - **Genel Arama (tek bölüm/doktor):** Filtreleri seçip takip listesi boşken doğrudan **▶ Takibi Başlat** diyebilirsin (otomatik `"Randevu Ara"` butonunu bulur ve geri dönünce filtreler korunur).
    - Yalnızca doktor favorisinde açılan **"Hekimler"** seçim penceresini, **"Alternatif Hastaneler" (`RND4003`)** bilgi penceresini ve *"bulunamamıştır" (`RND4023`)* penceresini script kendisi geçer/kapatır.
-2. **Tarih, saat ve çalışma penceresi:** Randevu aradığın tarih aralığını (**Yarına kadar**, **3 gün**, **5 gün**, **7 gün**), isteğe bağlı randevu saat aralığını ve isteğe bağlı **Çalışma** saat penceresini (`19:00–09:00` kısayolu var, boş bırakılırsa 7/24) seç.
-3. **Kontrol aralığı (sn):** Alt sınır `30` sn'dir. Hesap kısıtlaması yaşamamak için varsayılan **45 – 120 sn** aralığında bırakman önerilir.
-4. **Sonuç alanı seç / Ara butonu ekle:** Favoriler ekranında **"Ara butonu ekle"** ile bir veya birden fazla doktor/bölüm kartının mavi **"Randevu Al"** butonunu ekleyebilirsin (birden fazla eklersen sırayla kontrol eder). Tek tek `×` ile veya **Temizle** ile sıfırlayabilirsin.
-5. **Otomatik al & Deneme modu:**
+2. **Tarih Aralığı:** Randevu aradığın başlangıç–bitiş tarihini seç (**Yarına kadar**, **3 gün**, **5 gün**, **7 gün** kısayolları var).
+3. **Otomatik al & Deneme modu:**
    - Sadece bildirim almak için **Otomatik al** kapalı kalsın (önerilen).
-   - Otomatik almayı deneyeceksen önce **Deneme modu** açıkken test et (tıklama yapmadan hangi elemanı seçeceğini gösterir). Gerçek modda 8 sn iptal süresi vardır.
-6. **Başlat:** Tarayıcı bildirim izni sorulursa **İzin ver** de. Uygun randevu açıldığında bildirim + sesli alarm (ve ayarlıysa telefon bildirimi) gelir ve takip durur.
+   - Otomatik almayı deneyeceksen önce **Deneme modu** açıkken test et. Gerçek modda **Bekle (sn)** süresi ayarlanabilir (`0–15 sn`, varsayılan `2 sn`).
+   - Randevu o saniyede başkası tarafından kapılıp uzak tarihe düşerse takip durmaz, otomatik devam eder; *"mevcut randevunuzu iptal edip almak istiyor musunuz?"* sorusu çıkarsa eski randevunu silmemek için durup sesli uyarı verir.
+4. **Gelişmiş Ayarlar (isteğe bağlı, açılır-kapanır):**
+   - **Randevu saati:** Sadece belirli saat aralığındaki randevuları filtreler.
+   - **Çalışma saati:** Sadece belirli saatler arasında kontrol yapar (`19:00–09:00` gece kısayolu var, boş bırakılırsa 7/24).
+   - **Kontrol aralığı (sn):** Alt sınır `30` sn'dir; hesap güvenliği ve pil için **45–120 sn** (uzun takipte **90–180 sn**) önerilir.
+   - **Sonuç alanı seç / `ntfy` kanalı:** İsteğe bağlı alan daraltma ve uzaktan telefon bildirimi.
+5. **▶ Takibi Başlat:** Tarayıcı bildirim izni sorulursa **İzin ver** de. Uygun randevu açıldığında bildirim + sesli alarm gelir.
 
 ## Telefona Ücretsiz Bildirim (ntfy.sh)
 
@@ -59,6 +64,6 @@ Ek hesap veya ücret gerekmez:
 
 ## Sınırlar
 - Captcha, oturum düşmesi veya hız sınırı mesajında durur; aşmaya çalışmaz.
-- Sekme açık kalmalı (ayrı pencere önerilir, simge durumuna küçültme zamanlayıcıyı yavaşlatır).
-- Sayfa yenilenirse takip sürer, ancak alarm sesi için bir kez daha Başlat'a basman gerekir.
+- İnternet kesildiğinde boş tıklama yapmaz; bağlantı geri geldiğinde otomatik devam eder.
+- Tarayıcı (Tampermonkey) kullanımında sekme açık kalmalı (ekran kapalı/arka planda çalışma için Android APK kullanılır).
 - Otomatik alma sonucunu MHRS'de "Randevularım"dan kontrol et.
