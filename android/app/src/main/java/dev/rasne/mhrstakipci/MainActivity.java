@@ -51,6 +51,8 @@ public class MainActivity extends Activity {
     private TextView updateBanner;
     private boolean downloadingUpdate = false;
     private String pendingUpdateVer = "";
+    private String pendingUpdateCurVer = "";
+    private String pendingUpdateNotes = "";
     private String pendingGeoOrigin;
     private GeolocationPermissions.Callback pendingGeoCallback;
 
@@ -139,7 +141,7 @@ public class MainActivity extends Activity {
         updateBanner.setContentDescription("Yeni sürüme güncelle");
         updateBanner.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        updateBanner.setOnClickListener(v -> downloadAndInstallApk());
+        updateBanner.setOnClickListener(v -> showUpdateDialog());
 
         webContainer = new FrameLayout(this);
         webContainer.setLayoutParams(new LinearLayout.LayoutParams(
@@ -409,21 +411,21 @@ public class MainActivity extends Activity {
                     String line;
                     while ((line = br.readLine()) != null) sb.append(line);
                 }
-                String tag = new JSONObject(sb.toString()).optString("tag_name", "");
+                JSONObject rel = new JSONObject(sb.toString());
+                String tag = rel.optString("tag_name", "");
+                String rawBody = rel.optString("body", "");
                 String remoteVer = tag.startsWith("v") ? tag.substring(1) : tag;
                 if (isNewerVersion(remoteVer, curVer)) {
+                    String cleanNotes = formatReleaseNotes(rawBody);
                     runOnUiThread(() -> {
                         if (!isFinishing() && !isDestroyed()) {
                             pendingUpdateVer = remoteVer;
+                            pendingUpdateCurVer = curVer;
+                            pendingUpdateNotes = cleanNotes;
                             updateBanner.setText("⬆ v" + remoteVer + " sürümüne güncelle");
                             updateBanner.setVisibility(View.VISIBLE);
                             if (manual) {
-                                new AlertDialog.Builder(this)
-                                        .setTitle("Yeni Sürüm: v" + remoteVer)
-                                        .setMessage("Yüklü sürüm: v" + curVer + "\nYeni APK'yı indirmek ister misin?")
-                                        .setPositiveButton("Güncelle", (d, w) -> downloadAndInstallApk())
-                                        .setNegativeButton("Sonra", null)
-                                        .show();
+                                showUpdateDialog();
                             }
                         }
                     });
@@ -436,6 +438,39 @@ public class MainActivity extends Activity {
                 if (conn != null) conn.disconnect();
             }
         }).start();
+    }
+
+    private static String formatReleaseNotes(String md) {
+        if (md == null) return "";
+        String s = md.replace("\r\n", "\n")
+                .replaceAll("(?m)^#+\\s*.*\\n?", "")
+                .replace("**", "")
+                .replace("`", "")
+                .replace("*", "")
+                .trim();
+        return s.length() > 800 ? s.substring(0, 797) + "…" : s;
+    }
+
+    private void showUpdateDialog() {
+        if (downloadingUpdate) return;
+        String title = pendingUpdateVer.isEmpty() ? "Yeni Sürüm Mevcut" : "Yeni Sürüm: v" + pendingUpdateVer;
+        StringBuilder msg = new StringBuilder();
+        if (!pendingUpdateCurVer.isEmpty()) {
+            msg.append("Yüklü sürüm: v").append(pendingUpdateCurVer);
+        }
+        if (!pendingUpdateNotes.isEmpty()) {
+            if (msg.length() > 0) msg.append("\n\n");
+            msg.append(pendingUpdateNotes);
+        } else {
+            if (msg.length() > 0) msg.append("\n\n");
+            msg.append("Yeni sürümü indirip kurmak ister misin?");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(msg.toString())
+                .setPositiveButton("Güncelle", (d, w) -> downloadAndInstallApk())
+                .setNegativeButton("Sonra", null)
+                .show();
     }
 
     private void downloadAndInstallApk() {

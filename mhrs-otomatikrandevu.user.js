@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.3.5
+// @version      0.3.6
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -308,7 +308,8 @@
       .box{position:fixed;right:10px;bottom:10px;width:320px;max-width:calc(100vw - 20px);max-height:calc(100vh - 20px);max-height:calc(100dvh - 20px);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;z-index:2147483647;font:12.5px/1.4 system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;border:1px solid #cbd5e1;border-radius:14px;box-shadow:0 10px 28px rgba(15,23,42,.22);box-sizing:border-box}
       .box.min{right:0;bottom:76px;width:auto;max-width:none;overflow:hidden;border-right:none;border-radius:16px 0 0 16px;background:#0f766e;color:#fff;border-color:#0f766e}
       .box.min .hd{position:static;border-bottom:none;padding:8px 9px;gap:6px;cursor:pointer;border-radius:16px 0 0 16px}
-      .box.min .hd b,.box.min #st,.box.min #bd,[hidden]{display:none !important}
+      .box.min .hd b,.box.min:not(.on) #st,.box.min #bd,[hidden]{display:none !important}
+      .box.min.on #st{flex:none;min-width:0;max-width:110px;padding:2px 6px;font-size:11px}
       .dot{width:8px;height:8px;border-radius:50%;background:#cbd5e1;flex:none}
       .dot.on{background:#4ade80;box-shadow:0 0 0 2px rgba(74,222,128,.35)}
       .dot.pick{background:#60a5fa}
@@ -362,7 +363,7 @@
       #go.stop:hover:not(:disabled){background:#b91c1c}
       #cancel{width:100%;padding:7px 10px;border:none;border-radius:8px;background:#f59e0b;color:#fff;font-weight:600}
       #err{color:#dc2626;background:#fef2f2;border:1px solid #fecaca;padding:5px 8px;border-radius:7px;font-size:11.5px;margin:0}
-      pre{margin:0;max-height:105px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:11px/1.4 ui-monospace,monospace;background:#0f172a;color:#e2e8f0;padding:7px 8px;border-radius:8px}
+      pre{margin:0;max-height:120px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:11px/1.4 ui-monospace,monospace;background:#0f172a;color:#e2e8f0;padding:7px 8px;border-radius:8px}
       small{opacity:.8;font-size:11px}
       .box.dark{background:#0f172a;color:#e2e8f0;border-color:#334155}
       .box.dark .hd,.box.min.dark,.box.min.dark .hd{background:#0d4f4a;border-color:#0d4f4a}
@@ -442,8 +443,8 @@
 
   function log(msg) {
     logLines.push(new Date().toLocaleTimeString('tr-TR') + ' ' + msg);
-    if (logLines.length > 40) logLines.shift();
-    $('log').textContent = logLines.slice(-8).join('\n');
+    if (logLines.length > 30) logLines.shift();
+    $('log').textContent = logLines.join('\n');
     $('log').scrollTop = 1e9;
   }
   const fmtHM = (ts) => new Date(ts).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
@@ -533,6 +534,7 @@
     $('go').textContent = cfg.running ? '■ Takibi Durdur' : '▶ Takibi Başlat';
     $('go').classList.toggle('stop', cfg.running);
     $('dot').classList.toggle('on', cfg.running);
+    $('box').classList.toggle('on', cfg.running);
     const advTags = [];
     if (cfg.timeFrom || cfg.timeTo) advTags.push(`Saat ${cfg.timeFrom || '00:00'}–${cfg.timeTo || '23:59'}`);
     if (cfg.workFrom && cfg.workTo && cfg.workFrom !== cfg.workTo) advTags.push(`Zamanlayıcı ${cfg.workFrom}–${cfg.workTo}`);
@@ -783,6 +785,22 @@
     if (isRateLimitText(t)) return '__RATE_LIMIT__';
     if (/oturum(unuz)?\s*(süresi|sonlan|zaman\s*aşım)/i.test(t)) return 'Oturum süresi doldu';
     return '';
+  }
+
+  function isLoadingSpinnerVisible() {
+    return [...document.querySelectorAll('.ant-spin-spinning, .ant-skeleton, [aria-busy="true"]')].some(isVisible);
+  }
+
+  function findTempErrorModal() {
+    const dialogs = [...document.querySelectorAll('[role="dialog"],.ant-modal,.ant-modal-confirm')].filter(isVisible);
+    for (const d of dialogs) {
+      const t = d.innerText || '';
+      if (/bağlantı\s*hatası|sunucuya\s*ulaşılamadı|network\s*error|bir\s*hata\s*oluştu|işlem\s*sırasında\s*hata/i.test(t) && !isRateLimitText(t)) {
+        const okBtn = [...d.querySelectorAll(CLICKABLE)].find((b) => isVisible(b) && /^(tamam|kapat|ok)$/i.test(labelOf(b)));
+        return { dialog: d, okBtn: okBtn || null };
+      }
+    }
+    return null;
   }
 
   function findRateLimitModal() {
@@ -1207,15 +1225,15 @@
         if (btn.scrollIntoView) btn.scrollIntoView({ block: 'center' });
         btn.click();
         bumpDailyCount();
-        const hasOutcome = () => !!(findDoctorModalItem() || findNoResultModal() || findAltHospitalModal() || findRateLimitModal() || extractSlots(stripAltHospitalText(document.body ? document.body.innerText || '' : '')).length);
-        await waitFor(hasOutcome, 6500);
+        const hasOutcome = () => !!(findDoctorModalItem() || findNoResultModal() || findAltHospitalModal() || findRateLimitModal() || findTempErrorModal() || extractSlots(stripAltHospitalText(document.body ? document.body.innerText || '' : '')).length);
+        await waitFor(() => !isLoadingSpinnerVisible() && hasOutcome(), 12000);
         await settle();
         if (!cfg.running) return;
         const docItem = findDoctorModalItem();
         if (docItem) {
           log(`${prefix}Hekimler penceresinde kart seçildi.`);
           docItem.click();
-          await waitFor(() => !findDoctorModalItem() && (findNoResultModal() || findAltHospitalModal() || findRateLimitModal() || extractSlots(stripAltHospitalText(document.body ? document.body.innerText || '' : '')).length > 0), 6500);
+          await waitFor(() => !isLoadingSpinnerVisible() && !findDoctorModalItem() && (findNoResultModal() || findAltHospitalModal() || findRateLimitModal() || findTempErrorModal() || extractSlots(stripAltHospitalText(document.body ? document.body.innerText || '' : '')).length > 0), 12000);
           await settle();
           if (!cfg.running) return;
         }
@@ -1224,6 +1242,23 @@
       if (b === '__RATE_LIMIT__') return handleRateLimit();
       if (b) return halt(b);
       rateLimitHits = 0;
+      const errModal = findTempErrorModal();
+      if (errModal) {
+        if (errModal.okBtn) {
+          errModal.okBtn.click();
+          await settle(500, 2500);
+        }
+        await returnToSearchScreen();
+        backoff = Math.min(backoff * 2, 4);
+        log(`${prefix}MHRS geçici bağlantı hatası verdi; biraz sonra tekrar denenecek.`);
+        return schedule(false, `${prefix}Geçici hata`);
+      }
+      if (isLoadingSpinnerVisible()) {
+        await returnToSearchScreen();
+        backoff = Math.min(backoff * 2, 4);
+        log(`${prefix}MHRS sonuçları yüklenemedi (zaman aşımı); tekrar denenecek.`);
+        return schedule(false, `${prefix}Yükleme zaman aşımı`);
+      }
       const noResModal = findNoResultModal();
       if (noResModal) {
         if (noResModal.okBtn) {
@@ -1443,17 +1478,25 @@
       log('İnternet bağlantısı kesildi; bekleniyor.');
     }
   });
-  window.addEventListener('online', () => {
-    if (cfg.running && waitingOffline) {
+  const resumeIfOnline = () => {
+    if (!cfg.running) return;
+    if (waitingOffline) {
       waitingOffline = false;
       backoff = 1;
       log('İnternet bağlantısı geri geldi, takip devam ediyor.');
       schedule(true);
+    } else if (!busy && nextAt > 0 && Date.now() >= nextAt) {
+      cycle();
     }
-  });
+  };
+  window.addEventListener('online', resumeIfOnline);
 
   tickTimer = setInterval(() => {
-    if (!cfg.running || waitingOffline) return;
+    if (!cfg.running) return;
+    if (waitingOffline) {
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) resumeIfOnline();
+      return;
+    }
     const now = Date.now();
     if (busy) {
       if (busySince > 0 && now - busySince > 90000) {
@@ -1478,6 +1521,7 @@
 
   window.__mhrsStop = () => { if (cfg.running) { stop('bildirimden durduruldu'); log('Bildirimden durduruldu.'); } };
   window.__mhrsTick = () => { if (cfg.running && !busy) cycle(); };
+  window.__mhrsOnline = () => { resumeIfOnline(); };
   window.__mhrsCheckSchedule = () => { checkWorkSchedule(); };
   window.__mhrsSetTheme = (dark) => { $('box').classList.toggle('dark', !!dark); };
   if (typeof window.__mhrsNativeDark === 'boolean') window.__mhrsSetTheme(window.__mhrsNativeDark);

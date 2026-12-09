@@ -2,12 +2,16 @@ package dev.rasne.mhrstakipci;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.app.AlarmManager;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.MutableContextWrapper;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -18,6 +22,8 @@ import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.JsResult;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -41,9 +47,12 @@ public final class WebHolder {
     private static MutableContextWrapper webCtx;
     private static volatile boolean trackingActive = false;
     private static volatile boolean workScheduleEnabled = false;
+    private static volatile boolean mainFrameFailed = false;
+    private static boolean networkCallbackRegistered = false;
     private static String cachedScript = null;
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
     private static final ExecutorService netExec = Executors.newSingleThreadExecutor();
+    private static Context appContextRef = null;
     private static Runnable pendingTick = null;
     private static Runnable tickWatchdog = null;
     private static volatile long nextTickElapsedAt = 0L;
@@ -67,8 +76,76 @@ public final class WebHolder {
         });
     }
 
+    private static PendingIntent tickAlarmIntent(Context ctx) {
+        Intent i = new Intent(ctx, TickReceiver.class);
+        return PendingIntent.getBroadcast(ctx, 101, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private static PendingIntent scheduleAlarmIntent(Context ctx) {
+        Intent i = new Intent(ctx, TickReceiver.class).setAction(TickReceiver.ACTION_SCHEDULE);
+        return PendingIntent.getBroadcast(ctx, 102, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private static void scheduleWorkAlarm(Context ctx) {
+        if (ctx == null || !workScheduleEnabled) return;
+        try {
+            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+            if (am != null) {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        SystemClock.elapsedRealtime() + 5L * 60L * 1000L, scheduleAlarmIntent(ctx));
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void cancelWorkAlarm(Context ctx) {
+        if (ctx == null) return;
+        try {
+            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+            if (am != null) {
+                am.cancel(scheduleAlarmIntent(ctx));
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    public static void nudgeSchedule() {
+        mainHandler.post(() -> {
+            if (!workScheduleEnabled) return;
+            if (webView != null) {
+                webView.onResume();
+                webView.resumeTimers();
+                webView.evaluateJavascript("window.__mhrsCheckSchedule && window.__mhrsCheckSchedule();", null);
+            }
+            scheduleWorkAlarm(appContextRef);
+        });
+    }
+
+    private static void scheduleNativeAlarm(Context ctx, long triggerAtElapsed) {
+        if (ctx == null) return;
+        try {
+            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+            if (am != null) {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAtElapsed, tickAlarmIntent(ctx));
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void cancelNativeAlarm(Context ctx) {
+        if (ctx == null) return;
+        try {
+            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+            if (am != null) {
+                am.cancel(tickAlarmIntent(ctx));
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private static void cancelNativeTick() {
         nextTickElapsedAt = 0L;
+        cancelNativeAlarm(appContextRef);
         if (pendingTick != null) {
             mainHandler.removeCallbacks(pendingTick);
             pendingTick = null;
@@ -79,8 +156,41 @@ public final class WebHolder {
         }
     }
 
+    private static void registerNetworkWatcher(Context appCtx) {
+        if (networkCallbackRegistered || appCtx == null) return;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) appCtx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+            cm.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) {
+                    mainHandler.postDelayed(() -> {
+                        if (webView == null) return;
+                        if (mainFrameFailed && trackingActive) {
+                            mainFrameFailed = false;
+                            webView.loadUrl(MHRS_URL);
+                            return;
+                        }
+                        if (trackingActive) {
+                            webView.onResume();
+                            webView.resumeTimers();
+                            webView.evaluateJavascript("window.__mhrsOnline && window.__mhrsOnline();", null);
+                        }
+                    }, 1500L);
+                }
+            });
+            networkCallbackRegistered = true;
+        } catch (Exception ignored) {
+        }
+    }
+
     private static void fireTickNow() {
         if (!trackingActive || webView == null) return;
+        if (mainFrameFailed) {
+            mainFrameFailed = false;
+            webView.loadUrl(MHRS_URL);
+            return;
+        }
         webView.onResume();
         webView.resumeTimers();
         webView.evaluateJavascript("window.__mhrsTick && window.__mhrsTick();", null);
@@ -120,7 +230,11 @@ public final class WebHolder {
             mainHandler.removeCallbacks(pendingScheduleCheck);
             pendingScheduleCheck = null;
         }
-        if (!workScheduleEnabled) return;
+        if (!workScheduleEnabled) {
+            cancelWorkAlarm(appContextRef);
+            return;
+        }
+        scheduleWorkAlarm(appContextRef);
         pendingScheduleCheck = new Runnable() {
             @Override
             public void run() {
@@ -158,6 +272,7 @@ public final class WebHolder {
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     public static WebView getOrCreate(Context ctx) {
         Context appCtx = ctx.getApplicationContext();
+        appContextRef = appCtx;
         if (webView != null) {
             setActivityContext(ctx);
             return webView;
@@ -231,11 +346,21 @@ public final class WebHolder {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 if (url != null && (url.startsWith("https://mhrs.gov.tr") || url.contains(".mhrs.gov.tr"))) {
+                    mainFrameFailed = false;
                     injectUserscript(appCtx, view);
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                if (request != null && request.isForMainFrame()) {
+                    mainFrameFailed = true;
                 }
             }
         });
 
+        registerNetworkWatcher(appCtx);
         webView.loadUrl(MHRS_URL);
         return webView;
     }
@@ -343,6 +468,7 @@ public final class WebHolder {
                 cancelNativeTick();
                 if (!trackingActive) return;
                 nextTickElapsedAt = SystemClock.elapsedRealtime() + safeDelay;
+                scheduleNativeAlarm(appCtx, nextTickElapsedAt);
                 pendingTick = () -> {
                     pendingTick = null;
                     fireTickNow();
