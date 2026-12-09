@@ -42,12 +42,12 @@ Firefox veya Tampermonkey kurmadan doğrudan Android uygulaması olarak kullanab
 2. **Tarih Aralığı:** Randevu aradığın başlangıç–bitiş tarihini seç (**Yarına kadar**, **3 gün**, **5 gün**, **7 gün** kısayolları var).
 3. **Otomatik al (deneysel / test aşamasında):**
    - **Kapalıyken (varsayılan):** Sadece bildirim + sesli alarm verir.
-   - **Açıkken:** Uygun boşluk bulduğunda `Bekle (sn)` (`0–15 sn`, varsayılan `2 sn`) kadar bekleyip randevuyu almayı dener *(deneysel özellik — sonucu MHRS'de "Randevularım"dan kontrol et)*.
+   - **Açıkken:** Uygun boşluk bulduğunda `Bekle (sn)` (`0–15 sn`, varsayılan `3 sn`) kadar bekleyip randevuyu almayı dener *(deneysel özellik — sonucu MHRS'de "Randevularım"dan kontrol et)*.
    - Randevu o saniyede başkası tarafından kapılıp uzak tarihe düşerse takip durmaz, otomatik devam eder; *"mevcut randevunuzu iptal edip almak istiyor musunuz?"* sorusu çıkarsa eski randevunu silmemek için durup sesli uyarı verir.
 4. **Gelişmiş Ayarlar (isteğe bağlı, açılır-kapanır):**
    - **Randevu saati:** Sadece belirli saat aralığındaki randevuları filtreler.
    - **Zamanlayıcı (Baş./Bit.):** Belirlenen saat aralığında (`19:00–09:00` kısayolu var) 30 dk önce hatırlatma bildirimi gönderir, başlangıç saatinde otomatik başlatır (zaten açıksa ellemez) ve bitiş saatinde otomatik durdurur. Elle başlat/durdur her zaman bağımsız çalışır. *(Android uygulamada zamanlayıcının tetiklenmesi için uygulamanın arka planda açık kalması gerekir.)*
-   - **Kontrol aralığı (sn):** Alt sınır `30` sn'dir; MHRS `RNDS1000` sorgu kısıtlamasına takılmamak için varsayılan **120–240 sn** önerilir. Ayrıca her **15 kontrolde** 6–10 dk otomatik dinlenme molası verir; uzun süreli kesintisiz takipte aralığı otomatik genişletir (30+ kontrolde `1.5x`, 60+ kontrolde `2x`).
+   - **Kontrol aralığı (sn):** Alt sınır `30` sn'dir; varsayılan **60–120 sn** ile başlar. MHRS `RNDS1000` sorgu kısıtlamasına takılmamak için her **12–18 kontrolde** 6–10 dk otomatik dinlenme molası verir ve uzun süreli kesintisiz takipte aralığı kademeli genişletir (20+ kontrolde `2x`, 45+ kontrolde `3x`, 80+ kontrolde `4x`).
    - **Günlük limit:** Varsayılan **200 kontrol/gün**; dolunca gece yarısına kadar bekleyip ertesi gün otomatik sıfırlanır (`0` girilirse sınırsız). Güncelleme yapınca sayaç sıfırlanmaz.
    - **Sonuç alanı seç / `ntfy` kanalı:** İsteğe bağlı alan daraltma ve uzaktan telefon bildirimi.
 5. **▶ Takibi Başlat:** Tarayıcı bildirim izni sorulursa **İzin ver** de. Uygun randevu açıldığında bildirim + sesli alarm gelir.

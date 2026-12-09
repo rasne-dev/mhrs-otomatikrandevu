@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.3.9
+// @version      0.4.0
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -215,11 +215,11 @@
     return { today, used, limit: lim, reached, msUntilMidnight };
   }
 
-  // Uzun süreli takipte insan benzeri ritim: her ~12–18 kontrolde 6–10 dk rastgele mola, 30+ kontrolde 1.5x, 60+ kontrolde 2x aralık.
+  // Uzun süreli takipte insan benzeri ritim: her ~12–18 kontrolde 6–10 dk mola; süre uzadıkça aralık kademeli genişler (20+ → 2x, 45+ → 3x, 80+ → 4x).
   function nextCheckDelayMs(minSec, maxSec, sessionChecks, backoff = 1, rnd = Math.random, breakDue = false) {
     const MAX_MS = 15 * 60 * 1000;
     const checks = Math.max(0, Math.floor(Number(sessionChecks) || 0));
-    const paceMult = checks >= 60 ? 2 : checks >= 30 ? 1.5 : 1;
+    const paceMult = checks >= 80 ? 4 : checks >= 45 ? 3 : checks >= 20 ? 2 : 1;
     if ((breakDue || (checks > 0 && checks % 15 === 0 && breakDue !== false)) && backoff === 1) {
       const breakSec = randInt(360, 600, rnd);
       return { delayMs: Math.min(breakSec * 1000, MAX_MS), isBreak: true, paceMult };
@@ -244,7 +244,7 @@
 
   /* ================= Ayarlar & durum ================= */
 
-  const DEFAULTS = { from: '', to: '', timeFrom: '', timeTo: '', workFrom: '', workTo: '', lastWorkWarn: '', lastWorkStart: '', lastWorkStop: '', minSec: 120, maxSec: 240, dailyLimit: 200, dailyCount: 0, dailyDate: '', autoBook: false, bookDelaySec: 2, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], ntfyTopic: '', running: false };
+  const DEFAULTS = { from: '', to: '', timeFrom: '', timeTo: '', workFrom: '', workTo: '', lastWorkWarn: '', lastWorkStart: '', lastWorkStop: '', minSec: 60, maxSec: 120, dailyLimit: 200, dailyCount: 0, dailyDate: '', autoBook: false, bookDelaySec: 3, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], profiles: [], activeProfile: '', ntfyTopic: '', running: false };
   function normalizeCfg(raw) {
     const c = Object.assign({}, DEFAULTS, raw && typeof raw === 'object' ? raw : {});
     c.minSec = Math.max(30, Number(c.minSec) || DEFAULTS.minSec);
@@ -279,6 +279,28 @@
     if (!c.targets.length && (c.searchSel || c.searchCardText)) {
       c.targets.push({ sel: c.searchSel, label: c.searchLabel, cardText: c.searchCardText });
     }
+    const rawProfiles = Array.isArray(c.profiles) ? c.profiles : [];
+    c.profiles = rawProfiles
+      .filter((p) => p && typeof p === 'object' && typeof p.name === 'string' && p.name.trim())
+      .slice(0, 12)
+      .map((p) => ({
+        name: p.name.trim().slice(0, 32),
+        from: typeof p.from === 'string' ? p.from : '',
+        to: typeof p.to === 'string' ? p.to : '',
+        timeFrom: typeof p.timeFrom === 'string' ? p.timeFrom : '',
+        timeTo: typeof p.timeTo === 'string' ? p.timeTo : '',
+        scopeSel: typeof p.scopeSel === 'string' ? p.scopeSel : '',
+        autoBook: !!p.autoBook,
+        bookDelaySec: Number.isFinite(Number(p.bookDelaySec)) ? Math.max(0, Math.min(15, Math.round(Number(p.bookDelaySec)))) : DEFAULTS.bookDelaySec,
+        targets: (Array.isArray(p.targets) ? p.targets : [])
+          .filter((t) => t && typeof t === 'object' && (t.sel || t.cardText))
+          .map((t) => ({
+            sel: typeof t.sel === 'string' ? t.sel : '',
+            label: typeof t.label === 'string' ? t.label : '',
+            cardText: typeof t.cardText === 'string' ? t.cardText : '',
+          })),
+      }));
+    c.activeProfile = typeof c.activeProfile === 'string' && c.profiles.some((p) => p.name === c.activeProfile) ? c.activeProfile : '';
     c.ntfyTopic = typeof c.ntfyTopic === 'string' ? parseNtfyTopic(c.ntfyTopic) : '';
     return c;
   }
@@ -329,7 +351,8 @@
       .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;min-width:0}
       .between{justify-content:space-between}
       label{display:flex;gap:5px;align-items:center;min-width:0}
-      input[type=date],input[type=time],input[type=number],input[type=text]{font:inherit;font-size:12px;padding:5px 6px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;color:#0f172a;width:100%;max-width:100%;min-width:0}
+      input[type=date],input[type=time],input[type=number],input[type=text],select{font:inherit;font-size:12px;padding:5px 6px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;color:#0f172a;width:100%;max-width:100%;min-width:0}
+      select{flex:1;width:auto}
       input[type=number]{width:58px;text-align:center}
       input[type=checkbox]{accent-color:#0f766e;width:15px;height:15px;margin:0;flex:none}
       .grow{flex:1;min-width:0}
@@ -369,7 +392,7 @@
       .box.dark .hd,.box.min.dark,.box.min.dark .hd{background:#0d4f4a;border-color:#0d4f4a}
       .box.dark .card{background:#1e293b;border-color:#334155}
       .box.dark .ctitle,.box.dark .field,.box.dark details.adv summary{color:#94a3b8}
-      .box.dark input[type=date],.box.dark input[type=time],.box.dark input[type=number],.box.dark input[type=text]{background:#0f172a;color:#f1f5f9;border-color:#475569;color-scheme:dark}
+      .box.dark input[type=date],.box.dark input[type=time],.box.dark input[type=number],.box.dark input[type=text],.box.dark select{background:#0f172a;color:#f1f5f9;border-color:#475569;color-scheme:dark}
       .box.dark button{background:#334155;color:#f1f5f9;border-color:#475569}
       .box.dark button:hover:not(:disabled){background:#475569}
       .box.dark .chips button,.box.dark .btn-add{background:#134e4a;border-color:#0d9488;color:#99f6e4}
@@ -381,7 +404,7 @@
         .box .hd,.box.min,.box.min .hd{background:#0d4f4a;border-color:#0d4f4a}
         .card{background:#1e293b;border-color:#334155}
         .ctitle,.field,details.adv summary{color:#94a3b8}
-        input[type=date],input[type=time],input[type=number],input[type=text]{background:#0f172a;color:#f1f5f9;border-color:#475569;color-scheme:dark}
+        input[type=date],input[type=time],input[type=number],input[type=text],select{background:#0f172a;color:#f1f5f9;border-color:#475569;color-scheme:dark}
         button{background:#334155;color:#f1f5f9;border-color:#475569}
         button:hover:not(:disabled){background:#475569}
         .chips button,.btn-add{background:#134e4a;border-color:#0d9488;color:#99f6e4}
@@ -405,6 +428,11 @@
           <div class="ctitle"><span>Takip Listesi</span><span class="row"><small id="btnInfo"></small><button id="clrBtn" class="clr" type="button" aria-label="Tüm ara butonlarını temizle" hidden>Temizle</button></span></div>
           <div id="targets" class="tlist" hidden></div>
           <button id="pickBtn" class="btn-add" type="button">+ Favori / Ara butonu ekle</button>
+          <div class="row">
+            <select id="profSel" aria-label="Kayıtlı profil seç"></select>
+            <button id="saveProf" class="clr" type="button">Kaydet</button>
+            <button id="delProf" class="clr" type="button" aria-label="Seçili profili sil" hidden>×</button>
+          </div>
         </div>
         <div class="card">
           <div class="row between">
@@ -430,7 +458,7 @@
             <div class="row between"><small>Günlük limit (0=yok)</small><span class="row"><small id="dailyInfo"></small><input type="number" id="dailyLimit" min="0" max="2000"></span></div>
             <div class="row between"><button id="pickScope" type="button">Sonuç alanı seç</button><span class="row"><small id="scopeInfo"></small><button id="clrScope" class="clr" type="button" aria-label="Sonuç alanını sıfırla" hidden>×</button></span></div>
             <div class="row"><label class="grow"><small>ntfy</small> <input type="text" id="ntfy" placeholder="ör. mhrs-gizli-8x4k" autocomplete="off" spellcheck="false"></label><button id="testNtfy" type="button">Test</button></div>
-            <div class="row between"><small>Önerilen: 120–240 sn · 200/gün</small><button id="resetAdv" class="clr" type="button">Varsayılana döndür</button></div>
+            <div class="row between"><small>Önerilen: 60–120 sn · 200/gün</small><button id="resetAdv" class="clr" type="button">Varsayılana döndür</button></div>
           </div>
         </details>
         <p id="err" role="alert" hidden></p>
@@ -529,6 +557,20 @@
       row.appendChild(rm);
       tBox.appendChild(row);
     });
+    const pSel = $('profSel');
+    pSel.textContent = '';
+    const emptyOpt = document.createElement('option');
+    emptyOpt.value = '';
+    emptyOpt.textContent = cfg.profiles.length ? '— Profil seç —' : '— Kayıtlı profil yok —';
+    pSel.appendChild(emptyOpt);
+    cfg.profiles.forEach((p) => {
+      const o = document.createElement('option');
+      o.value = p.name;
+      o.textContent = `${p.name} (${p.targets.length})`;
+      pSel.appendChild(o);
+    });
+    pSel.value = cfg.activeProfile || '';
+    $('delProf').hidden = !cfg.activeProfile;
     $('ntfy').value = cfg.ntfyTopic;
     $('testNtfy').disabled = !cfg.ntfyTopic;
     $('go').textContent = cfg.running ? '■ Takibi Durdur' : '▶ Takibi Başlat';
@@ -836,15 +878,16 @@
   const DIALOG_SEL = '[role="dialog"],[aria-modal="true"],.ant-modal,.ant-modal-wrap,.modal,mat-dialog-container,.cdk-overlay-container';
 
   function isExistingApptDialog(el) {
-    return /iptal\s*edip|zaten\s+.*randevunuz|mevcut\s+randevu|başka\s+bir\s+randevunuz/i.test((el && el.innerText) || '');
+    return /iptal|zaten\s+.*randevu|mevcut\s+randevu|aktif\s+randevu|başka\s+bir\s+randevu|aynı\s+(?:branş|klinik|poliklinik).*randevu/i.test((el && el.innerText) || '');
   }
 
   function findDialogConfirm() {
-    for (const d of document.querySelectorAll(DIALOG_SEL)) {
-      if (!isVisible(d)) continue;
-      if (isExistingApptDialog(d)) return 'EXISTING_APPT';
+    const visible = [...document.querySelectorAll(DIALOG_SEL)].filter(isVisible);
+    // Önce tüm açık pencerelerde mevcut randevu/iptal uyarısı var mı kontrol et; varsa asla otomatik tıklama.
+    if (visible.some(isExistingApptDialog)) return 'EXISTING_APPT';
+    for (const d of visible) {
       for (const b of d.querySelectorAll(CLICKABLE)) {
-        if (isVisible(b) && /^(randevuyu\s*(onayla|al)|onayla|randevu\s*al|evet)$/i.test(labelOf(b))) return b;
+        if (isVisible(b) && /^(randevu(yu)?\s*(onayla|al)|onayla|evet)$/i.test(labelOf(b))) return b;
       }
     }
     return null;
@@ -1089,7 +1132,21 @@
     return raw.filter((el) => !raw.some((other) => other !== el && other.contains(el)));
   }
 
-  // Açılan saat grubunun içindeki ilk müsait dakika butonunu (ör. 09:10 / 09:10 - 09:20) bulur.
+  function isBluePrimaryBtn(el) {
+    if (!el) return false;
+    if (el.classList && el.classList.contains('ant-btn-primary')) return true;
+    try {
+      const bg = getComputedStyle(el).backgroundColor || '';
+      const m = /rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?/.exec(bg);
+      if (m) {
+        const r = +m[1], g = +m[2], b = +m[3], a = m[4] === undefined ? 1 : +m[4];
+        if (a > 0.5 && b >= 120 && b > r + 40 && g < b) return true;
+      }
+    } catch (e) { /* yoksay */ }
+    return false;
+  }
+
+  // Açılan saat grubunun içindeki ilk müsait (mavi dolgulu) dakika butonunu (ör. 13:15) bulur.
   function findAvailableMinuteSlot(groupEl, allGroups = []) {
     const item = groupEl && groupEl.closest ? groupEl.closest('.ant-collapse-item') : null;
     const container = (item && item.querySelector('.ant-collapse-content-box, .ant-collapse-content'))
@@ -1098,16 +1155,18 @@
       || document.body;
     const isGroupHeader = (el) => el === groupEl || (groupEl && groupEl.contains(el)) || allGroups.some((g) => g === el || g.contains(el));
     const candidates = [...container.querySelectorAll(`${CLICKABLE}, .ant-btn, .ant-tag, [class*="slot" i], [class*="saat" i], span, div`)];
+    let fallback = null;
     for (const b of candidates) {
       if (!isVisible(b) || isDisabledEl(b) || b.closest('#mhrs-takipci-host, .ant-collapse-header, header, nav') || isGroupHeader(b)) continue;
       if (b.children.length > 2) continue;
       const t = (labelOf(b) || b.textContent || '').trim();
       if (!TIME_START_RE.test(t) || !timeMatchesCfg(t)) continue;
-      // Tıklanabilir üst buton/etiket varsa onu döndür
       const clickTarget = b.closest(CLICKABLE + ', .ant-btn, .ant-tag') || b;
-      if (!isDisabledEl(clickTarget) && !isGroupHeader(clickTarget)) return clickTarget;
+      if (isDisabledEl(clickTarget) || isGroupHeader(clickTarget)) continue;
+      if (isBluePrimaryBtn(clickTarget)) return clickTarget;
+      if (!fallback) fallback = clickTarget;
     }
-    return null;
+    return fallback;
   }
 
   async function tryBook(scope, slot) {
@@ -1152,9 +1211,14 @@
       let pickedSlot = null;
       for (const g of matchingGroups) {
         if (cancelBook) { log('Otomatik alma iptal edildi.'); return 'otomatik alma iptal edildi'; }
+        pickedSlot = findAvailableMinuteSlot(g, groups);
+        if (pickedSlot) break;
+        const item = g.closest ? g.closest('.ant-collapse-item') : null;
         if (g.scrollIntoView) g.scrollIntoView({ block: 'center' });
-        g.click();
-        pickedSlot = await waitFor(() => findAvailableMinuteSlot(g, groups), 2500);
+        if (!item || !item.classList.contains('ant-collapse-item-active')) {
+          g.click();
+        }
+        pickedSlot = await waitFor(() => findAvailableMinuteSlot(g, groups), 3500);
         if (pickedSlot) break;
       }
       if (!pickedSlot) {
@@ -1425,7 +1489,7 @@
     return true;
   };
   ['from', 'to', 'timeFrom', 'timeTo', 'workFrom', 'workTo', 'minSec', 'maxSec', 'dailyLimit', 'auto', 'bookDelay', 'ntfy'].forEach((id) => $(id).addEventListener('change', readCfg));
-  $('wNight').addEventListener('click', () => { $('workFrom').value = '19:00'; $('workTo').value = '09:00'; readCfg(); log('Zamanlayıcı ayarlandı: 19:00–09:00.'); });
+  $('wNight').addEventListener('click', () => { cfg.lastWorkStart = ''; cfg.lastWorkStop = ''; $('workFrom').value = '19:00'; $('workTo').value = '09:00'; readCfg(); log('Zamanlayıcı ayarlandı: 19:00–09:00.'); });
   $('clrWork').addEventListener('click', () => { $('workFrom').value = ''; $('workTo').value = ''; readCfg(); log('Zamanlayıcı kapatıldı.'); });
   $('resetAdv').addEventListener('click', () => {
     if (!window.confirm('Sıklık, günlük limit, saat ve zamanlayıcı ayarları varsayılana döndürülsün mü? (Favori listen ve günlük sayacın korunur.)')) return;
@@ -1475,7 +1539,64 @@
       }
     }
   });
-  $('clrBtn').addEventListener('click', () => { cfg.targets = []; targetIdx = 0; cfg.searchSel = ''; cfg.searchLabel = ''; cfg.searchCardText = ''; save(); render(); log('Tüm favori butonları temizlendi.'); });
+  $('clrBtn').addEventListener('click', () => { cfg.targets = []; targetIdx = 0; targetQueue = []; cfg.searchSel = ''; cfg.searchLabel = ''; cfg.searchCardText = ''; save(); render(); log('Tüm favori butonları temizlendi.'); });
+  $('profSel').addEventListener('change', () => {
+    const name = $('profSel').value;
+    cfg.activeProfile = name;
+    if (!name) { save(); render(); return; }
+    const p = cfg.profiles.find((x) => x.name === name);
+    if (!p) return;
+    cfg.targets = p.targets.map((t) => ({ ...t }));
+    targetIdx = 0; targetQueue = [];
+    cfg.searchSel = cfg.targets[0] ? cfg.targets[0].sel : '';
+    cfg.searchLabel = cfg.targets[0] ? cfg.targets[0].label : '';
+    cfg.searchCardText = cfg.targets[0] ? cfg.targets[0].cardText : '';
+    if (p.from) cfg.from = p.from;
+    if (p.to) cfg.to = p.to;
+    cfg.timeFrom = p.timeFrom || '';
+    cfg.timeTo = p.timeTo || '';
+    cfg.scopeSel = p.scopeSel || '';
+    cfg.autoBook = !!p.autoBook;
+    cfg.bookDelaySec = p.bookDelaySec;
+    save(); render();
+    log(`Profil yüklendi: ${p.name} (${cfg.targets.length} favori).`);
+  });
+  $('saveProf').addEventListener('click', () => {
+    if (!readCfg()) return;
+    const defName = cfg.activeProfile || (cfg.targets[0] ? targetDisplayName(cfg.targets[0], 0).replace(/…$/, '') : 'Profil 1');
+    const raw = window.prompt('Profil adı (ör. Diş, Dahiliye - Ayşe):', defName);
+    if (!raw || !raw.trim()) return;
+    const name = raw.trim().slice(0, 32);
+    const snap = {
+      name,
+      from: cfg.from,
+      to: cfg.to,
+      timeFrom: cfg.timeFrom,
+      timeTo: cfg.timeTo,
+      scopeSel: cfg.scopeSel,
+      autoBook: cfg.autoBook,
+      bookDelaySec: cfg.bookDelaySec,
+      targets: cfg.targets.map((t) => ({ ...t })),
+    };
+    const idx = cfg.profiles.findIndex((x) => x.name === name);
+    if (idx >= 0) cfg.profiles[idx] = snap;
+    else {
+      if (cfg.profiles.length >= 12) cfg.profiles.shift();
+      cfg.profiles.push(snap);
+    }
+    cfg.activeProfile = name;
+    save(); render();
+    log(`Profil kaydedildi: ${name} (${snap.targets.length} favori).`);
+  });
+  $('delProf').addEventListener('click', () => {
+    const name = cfg.activeProfile;
+    if (!name) return;
+    if (!window.confirm(`"${name}" profili silinsin mi?`)) return;
+    cfg.profiles = cfg.profiles.filter((x) => x.name !== name);
+    cfg.activeProfile = '';
+    save(); render();
+    log(`Profil silindi: ${name}.`);
+  });
   $('cancel').addEventListener('click', () => { cancelBook = true; });
   $('tg').addEventListener('click', (e) => { e.stopPropagation(); setCollapsed(!$('bd').hidden); });
   $('hd').addEventListener('click', () => { if ($('bd').hidden) setCollapsed(false); });
