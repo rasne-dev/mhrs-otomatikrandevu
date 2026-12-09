@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.3.6
+// @version      0.3.7
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -919,6 +919,59 @@
     }
   }
 
+  // Sayfa yenilenince MHRS Ana Sayfa'ya atarsa: açık duyuru/bilgi penceresini kapatıp MENÜ -> Favorilerim'e otomatik döner.
+  function findFavoritesLink() {
+    return [...document.querySelectorAll('a,button,[role="menuitem"],[role="button"],li,.ant-menu-item')].find((el) => {
+      if (!isVisible(el) || el.closest('#mhrs-takipci-host')) return false;
+      const t = (el.innerText || '').trim();
+      return /^favoriler(im)?$/i.test(t);
+    }) || null;
+  }
+
+  function findHamburgerMenuBtn() {
+    const icon = document.querySelector('header .anticon-menu, header [data-icon="menu"], .ant-layout-header .anticon-menu, .ant-layout-header [data-icon="menu"]');
+    if (icon) {
+      const target = icon.closest(CLICKABLE) || icon.parentElement || icon;
+      if (isVisible(target)) return target;
+    }
+    return [...document.querySelectorAll('header button, header [role="button"], .ant-layout-header button, .ant-layout-header [role="button"], button')].find((b) => {
+      if (!isVisible(b) || b.closest('#mhrs-takipci-host')) return false;
+      return /^menü$/i.test(labelOf(b));
+    }) || null;
+  }
+
+  async function navigateToFavoritesIfNeeded(target) {
+    if (!cfg.targets.length || isLoginScreen() || findSearchButton(target)) return false;
+    // 1) Ana sayfadaki duyuru / bilgilendirme penceresini kapat
+    for (let k = 0; k < 2; k++) {
+      const modal = [...document.querySelectorAll(DIALOG_SEL)].find((d) => isVisible(d) && !isRateLimitText(d.innerText || '') && !/\bHekimler\b/i.test(d.innerText || ''));
+      if (!modal) break;
+      const closeBtn = [...modal.querySelectorAll(CLICKABLE)].find((b) => isVisible(b) && /^(kapat|tamam|ok|anladım)$/i.test(labelOf(b)))
+        || modal.querySelector('.ant-modal-close, button[aria-label*="close" i], button[aria-label*="kapat" i]');
+      if (!closeBtn || !isVisible(closeBtn)) break;
+      closeBtn.click();
+      await settle(400, 2000);
+    }
+    if (findSearchButton(target)) return true;
+    // 2) Favorilerim bağlantısı ekrandaysa tıkla; yoksa sağ üst MENÜ'yü açıp Favorilerim'e tıkla
+    let fav = findFavoritesLink();
+    if (!fav) {
+      const menuBtn = findHamburgerMenuBtn();
+      if (!menuBtn) return false;
+      menuBtn.click();
+      fav = await waitFor(findFavoritesLink, 3000);
+    }
+    if (!fav) return false;
+    fav.click();
+    await waitFor(() => !isLoadingSpinnerVisible() && !!findSearchButton(target), 6000);
+    await settle(500, 2500);
+    if (findSearchButton(target)) {
+      log('Ana sayfadan Favoriler ekranına otomatik geçildi.');
+      return true;
+    }
+    return false;
+  }
+
   /* ================= Döngü ================= */
 
   function bumpDailyCount() {
@@ -1214,6 +1267,8 @@
         if (!cfg.running) return;
       } else {
         if (!findSearchButton(activeTarget)) await returnToSearchScreen(false);
+        if (!cfg.running) return;
+        if (!findSearchButton(activeTarget)) await navigateToFavoritesIfNeeded(activeTarget);
         if (!cfg.running) return;
         const btn = findSearchButton(activeTarget);
         if (!btn) {
