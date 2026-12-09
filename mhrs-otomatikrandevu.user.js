@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.3.8
+// @version      0.3.9
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -1052,10 +1052,11 @@
   }
 
   const TIME_ONLY_RE = /^([01]?\d|2[0-3]):([0-5]\d)$/;
+  const TIME_START_RE = /^([01]?\d|2[0-3]):([0-5]\d)(?:\s*[-–]\s*[01]?\d:[0-5]\d)?$/;
 
   function timeMatchesCfg(hhmm) {
     if (!hhmm) return true;
-    const m = TIME_ONLY_RE.exec(hhmm.trim());
+    const m = /^([01]?\d|2[0-3]):([0-5]\d)/.exec(hhmm.trim());
     if (!m) return false;
     const norm = `${pad(+m[1])}:${m[2]}`;
     if (cfg.timeFrom && norm < cfg.timeFrom) return false;
@@ -1064,28 +1065,49 @@
   }
 
   function isDisabledEl(el) {
-    return !!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.classList.contains('ant-btn-disabled') || el.classList.contains('disabled'));
+    if (!el) return true;
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true' || el.classList.contains('ant-btn-disabled') || el.classList.contains('disabled')) return true;
+    try {
+      const cs = getComputedStyle(el);
+      if (cs.pointerEvents === 'none' || cs.cursor === 'not-allowed') return true;
+    } catch (e) { /* yoksay */ }
+    return false;
   }
 
-  // "Randevu Al" ekranındaki saat grubu başlıklarını (> 08:00, > 09:00 ...) bulur (iç içe çift eşleşmeleri eler).
+  // "Randevu Al" ekranındaki saat grubu başlıklarını (> 08:00, > 09:00 ...) bulur.
   function findHourGroups() {
-    const raw = [...document.querySelectorAll('.ant-collapse-header, [role="button"], button, div')].filter((el) => {
+    const collapseHeaders = [...document.querySelectorAll('.ant-collapse-header')].filter((el) => {
+      if (!isVisible(el) || isDisabledEl(el) || el.closest('#mhrs-takipci-host, header, nav')) return false;
+      return TIME_ONLY_RE.test((el.innerText || '').trim());
+    });
+    if (collapseHeaders.length) return collapseHeaders;
+    const raw = [...document.querySelectorAll('[role="button"], button, div')].filter((el) => {
       if (!isVisible(el) || isDisabledEl(el) || el.closest('#mhrs-takipci-host, header, nav')) return false;
       const t = (el.innerText || '').trim();
-      return TIME_ONLY_RE.test(t) && (el.classList.contains('ant-collapse-header') || el.matches('[role="button"],button') || el.querySelector('.anticon-right, .anticon-down, svg'));
+      return TIME_ONLY_RE.test(t) && (el.matches('[role="button"],button') || el.querySelector('.anticon-right, .anticon-down, svg'));
     });
     return raw.filter((el) => !raw.some((other) => other !== el && other.contains(el)));
   }
 
-  // Açılan saat grubunun içindeki ilk müsait dakika butonunu (ör. 09:10) bulur.
-  function findAvailableMinuteSlot(groupEl) {
+  // Açılan saat grubunun içindeki ilk müsait dakika butonunu (ör. 09:10 / 09:10 - 09:20) bulur.
+  function findAvailableMinuteSlot(groupEl, allGroups = []) {
     const item = groupEl && groupEl.closest ? groupEl.closest('.ant-collapse-item') : null;
-    const container = (item && item.querySelector('.ant-collapse-content')) || document.querySelector('.ant-collapse-content-active') || document.body;
-    return [...container.querySelectorAll(CLICKABLE)].find((b) => {
-      if (!isVisible(b) || isDisabledEl(b) || b.closest('#mhrs-takipci-host, .ant-collapse-header')) return false;
-      const t = labelOf(b);
-      return TIME_ONLY_RE.test(t) && timeMatchesCfg(t);
-    }) || null;
+    const container = (item && item.querySelector('.ant-collapse-content-box, .ant-collapse-content'))
+      || document.querySelector('.ant-collapse-content-active')
+      || (groupEl && groupEl.nextElementSibling)
+      || document.body;
+    const isGroupHeader = (el) => el === groupEl || (groupEl && groupEl.contains(el)) || allGroups.some((g) => g === el || g.contains(el));
+    const candidates = [...container.querySelectorAll(`${CLICKABLE}, .ant-btn, .ant-tag, [class*="slot" i], [class*="saat" i], span, div`)];
+    for (const b of candidates) {
+      if (!isVisible(b) || isDisabledEl(b) || b.closest('#mhrs-takipci-host, .ant-collapse-header, header, nav') || isGroupHeader(b)) continue;
+      if (b.children.length > 2) continue;
+      const t = (labelOf(b) || b.textContent || '').trim();
+      if (!TIME_START_RE.test(t) || !timeMatchesCfg(t)) continue;
+      // Tıklanabilir üst buton/etiket varsa onu döndür
+      const clickTarget = b.closest(CLICKABLE + ', .ant-btn, .ant-tag') || b;
+      if (!isDisabledEl(clickTarget) && !isGroupHeader(clickTarget)) return clickTarget;
+    }
+    return null;
   }
 
   async function tryBook(scope, slot) {
@@ -1130,8 +1152,9 @@
       let pickedSlot = null;
       for (const g of matchingGroups) {
         if (cancelBook) { log('Otomatik alma iptal edildi.'); return 'otomatik alma iptal edildi'; }
+        if (g.scrollIntoView) g.scrollIntoView({ block: 'center' });
         g.click();
-        pickedSlot = await waitFor(() => findAvailableMinuteSlot(g), 2000);
+        pickedSlot = await waitFor(() => findAvailableMinuteSlot(g, groups), 2500);
         if (pickedSlot) break;
       }
       if (!pickedSlot) {
