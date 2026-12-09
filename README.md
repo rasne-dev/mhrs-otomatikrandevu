@@ -4,7 +4,7 @@ MHRS'de sürekli gittiğin doktor/klinik için belirlediğin tarih aralığında
 
 > **Uyarı:** Bu proje yalnızca **test ve kişisel takip amaçlıdır**. MHRS'nin kendi alarm sistemi ileri bir tarihte randevu göründüğünde kurulamadığı için, sürekli gittiğiniz kendi doktorunuzda yakın tarihte iptal/boşluk açılırsa haberdar olabilmeniz amacıyla hazırlanmıştır. Toplu veya kötüye kullanıma yönelik değildir; kullanım sorumluluğu kullanıcıya aittir.
 >
-> **Durum: 0.2.9 — gerçek MHRS üzerinde test ediliyor.** İlk kullanımda "Otomatik al" kapalıyken denemen önerilir.
+> **Durum:** Gerçek MHRS üzerinde aktif olarak test ediliyor. İlk kullanımda "Otomatik al" kapalıyken denemen önerilir.
 
 ## Kurulum (Adım Adım Tampermonkey)
 
@@ -24,7 +24,7 @@ Firefox veya Tampermonkey kurmadan doğrudan Android uygulaması olarak kullanab
 2. Uygulamayı açınca bildirim iznine **İzin ver** de ve üst bardaki **Pil İzni** butonuna 1 kez basıp pil optimizasyonundan muaf tut.
 3. Uygulama içinde `mhrs.gov.tr/vatandas` açılır; giriş yapıp **Favoriler** ekranında panelden **+ Favori / Ara butonu ekle** → **▶ Takibi Başlat** de.
 4. Takip başladığında üstte kalıcı bildirim (`MHRS Takipçi aktif`) görünür; uygulamayı arka plana atsan veya ekranı kapatsan bile kontrol sürer. Uygun randevu açılınca **4 sn sesli alarm** + titreşimli Android bildirimi gelir.
-5. Üst yeşil çubuktaki **`⋮` menüden** güncelleme kontrolü yapabilir, **Bildirim & Alarm testi** çalıştırabilir veya pil/uygulama ayarlarına tek tıkla gidebilirsin. *(Akıllı saat kullanıyorsan — ör. Huawei Sağlık — saat uygulamasının Bildirimler listesinden "MHRS Takipçi"yi açmayı unutma. İsteğe bağlı konum izni yalnızca `mhrs.gov.tr` için verilir.)*
+5. Üst yeşil çubuktaki **`⋮` menüden** güncelleme kontrolü yapabilir (yeni sürüm çıkınca üstteki şeritten doğrudan uygulama içi indirip kurabilirsin), **Bildirim & Alarm testi** çalıştırabilir veya pil/uygulama ayarlarına tek tıkla gidebilirsin. *(Akıllı saat kullanıyorsan — ör. Huawei Sağlık — saat uygulamasının Bildirimler listesinden "MHRS Takipçi"yi açmayı unutma. İsteğe bağlı konum izni yalnızca `mhrs.gov.tr` için verilir.)*
 
 ### Telefon (Android — Firefox + Tampermonkey)
 > Android Chrome ve Brave eklenti desteklemez; **Firefox** (veya Microsoft Edge) gerekir.
@@ -36,9 +36,9 @@ Firefox veya Tampermonkey kurmadan doğrudan Android uygulaması olarak kullanab
 ## Önerilen Ayarlar ve Kullanım
 
 1. `mhrs.gov.tr`'ye kendin giriş yap.
-   - **Favoriler (tek veya çoklu bölüm/doktor):** Takip etmek istediğin doktorları/klinikleri **Favoriler**'e ekle, Favoriler ekranında **"+ Favori / Ara butonu ekle"** ile istediğin kartların mavi **"Randevu Al"** butonlarını ekle (birden fazla eklersen sırayla kontrol eder).
+   - **Favoriler ve Profiller:** Takip etmek istediğin doktorları/klinikleri **Favoriler**'e ekle, Favoriler ekranında **"+ Favori / Ara butonu ekle"** ile istediğin kartların mavi **"Randevu Al"** butonlarını ekle (birden fazla eklersen her turda karışık sırayla kontrol eder). Farklı bölüm/doktor gruplarını **Profil seç / Kaydet** ile kaydedip tek dokunuşla değiştirebilirsin.
    - **Genel Arama (tek bölüm/doktor):** Filtreleri seçip takip listesi boşken doğrudan **▶ Takibi Başlat** diyebilirsin (otomatik `"Randevu Ara"` butonunu bulur ve geri dönünce filtreler korunur).
-   - Yalnızca doktor favorisinde açılan **"Hekimler"** seçim penceresini, **"Alternatif Hastaneler" (`RND4003`)** bilgi penceresini ve *"bulunamamıştır" (`RND4023`)* penceresini script kendisi geçer/kapatır.
+   - Yalnızca doktor favorisinde açılan **"Hekimler"** seçim penceresini, **"Alternatif Hastaneler" (`RND4003`)**, **"Semt Polikliniği / Ek Bina" (`RND4002`)** bilgi pencerelerini ve *"bulunamamıştır" (`RND4023`)* penceresini script kendisi geçer/kapatır.
 2. **Tarih Aralığı:** Randevu aradığın başlangıç–bitiş tarihini seç (**Yarına kadar**, **3 gün**, **5 gün**, **7 gün** kısayolları var).
 3. **Otomatik al (deneysel / test aşamasında):**
    - **Kapalıyken (varsayılan):** Sadece bildirim + sesli alarm verir.

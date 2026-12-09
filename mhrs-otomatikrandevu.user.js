@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.4.0
+// @version      0.4.1
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -352,7 +352,8 @@
       .between{justify-content:space-between}
       label{display:flex;gap:5px;align-items:center;min-width:0}
       input[type=date],input[type=time],input[type=number],input[type=text],select{font:inherit;font-size:12px;padding:5px 6px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;color:#0f172a;width:100%;max-width:100%;min-width:0}
-      select{flex:1;width:auto}
+      select{flex:1;min-width:0;width:auto;overflow:hidden;text-overflow:ellipsis}
+      .prof-row{flex-wrap:nowrap}
       input[type=number]{width:58px;text-align:center}
       input[type=checkbox]{accent-color:#0f766e;width:15px;height:15px;margin:0;flex:none}
       .grow{flex:1;min-width:0}
@@ -428,7 +429,7 @@
           <div class="ctitle"><span>Takip Listesi</span><span class="row"><small id="btnInfo"></small><button id="clrBtn" class="clr" type="button" aria-label="Tüm ara butonlarını temizle" hidden>Temizle</button></span></div>
           <div id="targets" class="tlist" hidden></div>
           <button id="pickBtn" class="btn-add" type="button">+ Favori / Ara butonu ekle</button>
-          <div class="row">
+          <div class="row prof-row">
             <select id="profSel" aria-label="Kayıtlı profil seç"></select>
             <button id="saveProf" class="clr" type="button">Kaydet</button>
             <button id="delProf" class="clr" type="button" aria-label="Seçili profili sil" hidden>×</button>
@@ -1542,24 +1543,33 @@
   $('clrBtn').addEventListener('click', () => { cfg.targets = []; targetIdx = 0; targetQueue = []; cfg.searchSel = ''; cfg.searchLabel = ''; cfg.searchCardText = ''; save(); render(); log('Tüm favori butonları temizlendi.'); });
   $('profSel').addEventListener('change', () => {
     const name = $('profSel').value;
-    cfg.activeProfile = name;
-    if (!name) { save(); render(); return; }
+    if (!name) { cfg.activeProfile = ''; save(); render(); return; }
     const p = cfg.profiles.find((x) => x.name === name);
     if (!p) return;
+    if (cfg.running && p.autoBook && !cfg.autoBook && !window.confirm(`"${p.name}" profilinde Otomatik al AÇIK. Takip sürerken bu profile geçilsin mi?`)) {
+      $('profSel').value = cfg.activeProfile || '';
+      return;
+    }
+    cfg.activeProfile = name;
     cfg.targets = p.targets.map((t) => ({ ...t }));
     targetIdx = 0; targetQueue = [];
     cfg.searchSel = cfg.targets[0] ? cfg.targets[0].sel : '';
     cfg.searchLabel = cfg.targets[0] ? cfg.targets[0].label : '';
     cfg.searchCardText = cfg.targets[0] ? cfg.targets[0].cardText : '';
-    if (p.from) cfg.from = p.from;
-    if (p.to) cfg.to = p.to;
+    const today = todayISO();
+    const expiredRange = p.to && p.to < today;
+    if (!expiredRange) {
+      if (p.from) cfg.from = p.from < today ? today : p.from;
+      if (p.to) cfg.to = p.to;
+    }
     cfg.timeFrom = p.timeFrom || '';
     cfg.timeTo = p.timeTo || '';
     cfg.scopeSel = p.scopeSel || '';
     cfg.autoBook = !!p.autoBook;
     cfg.bookDelaySec = p.bookDelaySec;
     save(); render();
-    log(`Profil yüklendi: ${p.name} (${cfg.targets.length} favori).`);
+    const tLabel = cfg.targets.length ? `${cfg.targets.length} favori` : 'Genel Arama';
+    log(`Profil yüklendi: ${p.name} (${tLabel})${expiredRange ? ' — geçmiş tarih yerine mevcut aralık korundu.' : '.'}`);
   });
   $('saveProf').addEventListener('click', () => {
     if (!readCfg()) return;
@@ -1586,7 +1596,7 @@
     }
     cfg.activeProfile = name;
     save(); render();
-    log(`Profil kaydedildi: ${name} (${snap.targets.length} favori).`);
+    log(`Profil kaydedildi: ${name} (${snap.targets.length ? snap.targets.length + ' favori' : 'Genel Arama'}).`);
   });
   $('delProf').addEventListener('click', () => {
     const name = cfg.activeProfile;
