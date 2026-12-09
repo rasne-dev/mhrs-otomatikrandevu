@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.3.4
+// @version      0.3.5
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -83,14 +83,14 @@
     return /uygun\s+(randevu|sonuç)\s+bulunam(amıştır|adı)|\bRND4023\b/i.test(text || '');
   }
 
-  // MHRS "Alternatif Hastaneler / RND4003" bilgi penceresini tanır ve içindeki alternatif tarih cümlesini temizler.
+  // MHRS "Alternatif Hastaneler / RND4003" ve "Semt Polikliniği / Ek Bina / RND4002" bilgi pencerelerini tanır ve içindeki alternatif tarih cümlesini temizler.
   function isAltHospitalText(text) {
-    return /Alternatif\s+Hastaneler|\bRND4003\b/i.test(text || '');
+    return /Alternatif\s+Hastaneler|Semt\s+Polikliniği\s*\/\s*Ek\s+Bina|\bRND400[23]\b/i.test(text || '');
   }
 
   function stripAltHospitalText(text) {
     if (typeof text !== 'string') return '';
-    return text.replace(/"?Alternatif\s+Hastaneler"?[\s\S]*?(?:randevu\s+alabilirsiniz\.?|\(RND\d+\)|$)/gi, ' ');
+    return text.replace(/"?(?:Alternatif\s+Hastaneler|Semt\s+Polikliniği\s*\/\s*Ek\s+Bina)"?[\s\S]*?(?:randevu\s+alabilirsiniz\.?|\(RND\d+\)|$)/gi, ' ');
   }
 
   // MHRS hız sınırı / aşırı sorgulama (RNDS1000) uyarı metnini tanır.
@@ -289,7 +289,7 @@
 
   if (document.getElementById('mhrs-takipci-host')) return;
 
-  let timer = null, tickTimer = null, nextAt = 0, backoff = 1, busy = false, cancelBook = false, origTitle = null, cancelActivePick = null, targetIdx = 0, targetQueue = [], waitingOffline = false, sessionChecks = 0, nextBreakAt = randInt(12, 18), lastPaceMult = 1, cooldownUntil = 0, rateLimitHits = 0;
+  let timer = null, tickTimer = null, nextAt = 0, backoff = 1, busy = false, busySince = 0, cancelBook = false, origTitle = null, cancelActivePick = null, targetIdx = 0, targetQueue = [], waitingOffline = false, sessionChecks = 0, nextBreakAt = randInt(12, 18), lastPaceMult = 1, cooldownUntil = 0, rateLimitHits = 0;
   const logLines = [];
   const sleep = (ms) => (window.__nativeDelay ? window.__nativeDelay(ms) : new Promise((r) => setTimeout(r, ms)));
   const isVisible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
@@ -945,7 +945,7 @@
     if (cdRem > 0) {
       const remMin = Math.max(1, Math.ceil(cdRem / 60000));
       setStatus(`⏸ ${remMin} dk`);
-      pushNativeStatus(`RNDS1000 dinlenme · ~${fmtHM(cooldownUntil)}`);
+      pushNativeStatus(`Kısıtlama dinlenmesi · ~${fmtHM(cooldownUntil)}`);
     } else if (dq.reached) {
       setStatus(`günlük limit doldu (${dq.used}/${dq.limit})`);
     } else if (isBreak) {
@@ -1124,11 +1124,11 @@
     }
     const cd = rateLimitCooldownMs(rateLimitHits);
     if (!cd) {
-      return halt('MHRS kısıtlaması (RNDS1000) devam ediyor; hesap koruması için durduruldu.');
+      return halt('MHRS geçici sorgu kısıtlaması sürüyor; hesabını korumak için takip durduruldu.');
     }
     cooldownUntil = Date.now() + cd;
     const mins = Math.round(cd / 60000);
-    const msg = `MHRS sorgu kısıtlaması (RNDS1000): ${mins} dk dinlenme moduna geçildi; ~${fmtHM(cooldownUntil)} civarı tekrar denenecek.`;
+    const msg = `MHRS geçici sorgu kısıtlaması algılandı: ${mins} dk dinlenme moduna geçildi; ~${fmtHM(cooldownUntil)} civarı tekrar denenecek.`;
     log(msg);
     notify('MHRS Takipçi: dinlenme modu', msg, { priority: 'default', tags: 'hourglass_flowing_sand' });
     alarm(2);
@@ -1161,6 +1161,7 @@
     }
     waitingOffline = false;
     busy = true;
+    busySince = Date.now();
     const pickQueuedIdx = () => {
       if (cfg.targets.length <= 1) return 0;
       targetQueue = targetQueue.filter((i) => i >= 0 && i < cfg.targets.length);
@@ -1203,16 +1204,18 @@
           advanceTarget();
           return schedule();
         }
+        if (btn.scrollIntoView) btn.scrollIntoView({ block: 'center' });
         btn.click();
         bumpDailyCount();
-        await waitFor(() => findDoctorModalItem() || findNoResultModal() || !findSearchButton(activeTarget), 4500);
+        const hasOutcome = () => !!(findDoctorModalItem() || findNoResultModal() || findAltHospitalModal() || findRateLimitModal() || extractSlots(stripAltHospitalText(document.body ? document.body.innerText || '' : '')).length);
+        await waitFor(hasOutcome, 6500);
         await settle();
         if (!cfg.running) return;
         const docItem = findDoctorModalItem();
         if (docItem) {
           log(`${prefix}Hekimler penceresinde kart seçildi.`);
           docItem.click();
-          await waitFor(() => findNoResultModal() || !findDoctorModalItem(), 4500);
+          await waitFor(() => !findDoctorModalItem() && (findNoResultModal() || findAltHospitalModal() || findRateLimitModal() || extractSlots(stripAltHospitalText(document.body ? document.body.innerText || '' : '')).length > 0), 6500);
           await settle();
           if (!cfg.running) return;
         }
@@ -1271,6 +1274,7 @@
       schedule();
     } finally {
       busy = false;
+      busySince = 0;
     }
   }
 
@@ -1449,11 +1453,25 @@
   });
 
   tickTimer = setInterval(() => {
-    if (!cfg.running || busy || waitingOffline) return;
-    if (cooldownUntil > Date.now()) {
-      setStatus(`⏸ ${Math.max(1, Math.ceil((cooldownUntil - Date.now()) / 60000))} dk`);
+    if (!cfg.running || waitingOffline) return;
+    const now = Date.now();
+    if (busy) {
+      if (busySince > 0 && now - busySince > 90000) {
+        busy = false;
+        busySince = 0;
+        log('Kontrol uzun süre yanıt vermedi; döngü yeniden başlatılıyor.');
+        schedule(false);
+      }
+      return;
+    }
+    if (cooldownUntil > now) {
+      setStatus(`⏸ ${Math.max(1, Math.ceil((cooldownUntil - now) / 60000))} dk`);
     } else {
-      setStatus(`⏱ ${Math.max(0, Math.round((nextAt - Date.now()) / 1000))} sn`);
+      setStatus(`⏱ ${Math.max(0, Math.round((nextAt - now) / 1000))} sn`);
+    }
+    // Arka plan zamanlayıcısı gecikirse/düşerse 0 sn'de takılı kalmaması için kendi kendini tetikle.
+    if (nextAt > 0 && now > nextAt + 15000) {
+      cycle();
     }
   }, 1000);
   setInterval(checkWorkSchedule, 30 * 1000);
@@ -1467,7 +1485,7 @@
   render();
   syncNativeSchedule();
   checkWorkSchedule();
-  log('Hazır. En sorunsuz yöntem: Favoriler ekranında "Ara butonu seç" ile ilgili "Randevu Al" butonunu seç, sonra Başlat.');
+  log('Hazır. En sorunsuz yöntem: Favoriler ekranında "+ Favori / Ara butonu ekle" ile ilgili "Randevu Al" butonunu ekle, sonra Takibi Başlat.');
   if (cfg.running) {
     if (window.AndroidBridge && window.AndroidBridge.setTracking) {
       try { window.AndroidBridge.setTracking(true); } catch (e) { /* yoksay */ }

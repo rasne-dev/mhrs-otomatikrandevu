@@ -11,6 +11,7 @@ import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
@@ -44,6 +45,8 @@ public final class WebHolder {
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
     private static final ExecutorService netExec = Executors.newSingleThreadExecutor();
     private static Runnable pendingTick = null;
+    private static Runnable tickWatchdog = null;
+    private static volatile long nextTickElapsedAt = 0L;
     private static Runnable pendingScheduleCheck = null;
     private static String lastNotifText = "";
     private static WeakReference<MainActivity> hostActivityRef = new WeakReference<>(null);
@@ -65,10 +68,51 @@ public final class WebHolder {
     }
 
     private static void cancelNativeTick() {
+        nextTickElapsedAt = 0L;
         if (pendingTick != null) {
             mainHandler.removeCallbacks(pendingTick);
             pendingTick = null;
         }
+        if (tickWatchdog != null) {
+            mainHandler.removeCallbacks(tickWatchdog);
+            tickWatchdog = null;
+        }
+    }
+
+    private static void fireTickNow() {
+        if (!trackingActive || webView == null) return;
+        webView.onResume();
+        webView.resumeTimers();
+        webView.evaluateJavascript("window.__mhrsTick && window.__mhrsTick();", null);
+    }
+
+    public static void nudgeIfDue() {
+        mainHandler.post(() -> {
+            if (!trackingActive || nextTickElapsedAt <= 0L) return;
+            if (SystemClock.elapsedRealtime() >= nextTickElapsedAt) {
+                fireTickNow();
+            }
+        });
+    }
+
+    private static void startTickWatchdog() {
+        if (tickWatchdog != null) {
+            mainHandler.removeCallbacks(tickWatchdog);
+        }
+        tickWatchdog = new Runnable() {
+            @Override
+            public void run() {
+                if (!trackingActive) {
+                    tickWatchdog = null;
+                    return;
+                }
+                if (nextTickElapsedAt > 0L && SystemClock.elapsedRealtime() >= nextTickElapsedAt) {
+                    fireTickNow();
+                }
+                mainHandler.postDelayed(this, 20_000L);
+            }
+        };
+        mainHandler.postDelayed(tickWatchdog, 20_000L);
     }
 
     private static void updateWorkScheduleLoop() {
@@ -298,14 +342,13 @@ public final class WebHolder {
             mainHandler.post(() -> {
                 cancelNativeTick();
                 if (!trackingActive) return;
+                nextTickElapsedAt = SystemClock.elapsedRealtime() + safeDelay;
                 pendingTick = () -> {
                     pendingTick = null;
-                    if (!trackingActive || webView == null) return;
-                    webView.onResume();
-                    webView.resumeTimers();
-                    webView.evaluateJavascript("window.__mhrsTick && window.__mhrsTick();", null);
+                    fireTickNow();
                 };
                 mainHandler.postDelayed(pendingTick, safeDelay);
+                startTickWatchdog();
             });
         }
 

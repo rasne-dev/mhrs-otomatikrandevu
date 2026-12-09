@@ -231,6 +231,7 @@ public class MainActivity extends Activity {
             webView.resumeTimers();
         }
         updateBatteryBtn();
+        WebHolder.nudgeIfDue();
     }
 
     @Override
@@ -455,10 +456,12 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             HttpURLConnection conn = null;
             boolean ok = false;
+            File tmpFile = new File(getCacheDir(), "update.apk.tmp");
             File outFile = new File(getCacheDir(), "update.apk");
             try {
                 String url = LATEST_APK_URL;
                 for (int hops = 0; hops < 5; hops++) {
+                    if (url == null || !url.startsWith("https://")) break;
                     conn = (HttpURLConnection) new URL(url).openConnection();
                     conn.setInstanceFollowRedirects(false);
                     conn.setRequestProperty("User-Agent", "MhrsTakipci");
@@ -468,18 +471,21 @@ public class MainActivity extends Activity {
                     if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                         String loc = conn.getHeaderField("Location");
                         conn.disconnect();
-                        if (loc == null) break;
+                        if (loc == null || !loc.startsWith("https://")) break;
                         url = loc;
                         continue;
                     }
                     if (code == 200) {
                         try (InputStream in = conn.getInputStream();
-                             FileOutputStream out = new FileOutputStream(outFile)) {
+                             FileOutputStream out = new FileOutputStream(tmpFile)) {
                             byte[] buf = new byte[8192];
                             int n;
                             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
                         }
-                        ok = outFile.length() > 10000;
+                        if (tmpFile.length() > 10000) {
+                            if (outFile.exists()) outFile.delete();
+                            ok = tmpFile.renameTo(outFile);
+                        }
                     }
                     break;
                 }
@@ -487,6 +493,7 @@ public class MainActivity extends Activity {
                 ok = false;
             } finally {
                 if (conn != null) conn.disconnect();
+                if (!ok && tmpFile.exists()) tmpFile.delete();
             }
             boolean success = ok;
             runOnUiThread(() -> {

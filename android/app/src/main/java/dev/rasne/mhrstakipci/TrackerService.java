@@ -29,6 +29,7 @@ public class TrackerService extends Service {
     public static final String ACTION_UPDATE = "dev.rasne.mhrstakipci.UPDATE";
     public static final String EXTRA_TEXT = "text";
 
+    private static volatile TrackerService activeInstance;
     private PowerManager.WakeLock wakeLock;
     private boolean inForeground = false;
     private static final Handler alertHandler = new Handler(Looper.getMainLooper());
@@ -112,6 +113,8 @@ public class TrackerService extends Service {
 
     public static void updateStatus(Context ctx, String text) {
         if (!WebHolder.isTrackingActive()) return;
+        TrackerService svc = activeInstance;
+        if (svc != null) svc.acquireWakeLock();
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
         nm.notify(NOTIF_STATUS_ID, buildStatusNotification(ctx, text));
@@ -120,6 +123,7 @@ public class TrackerService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        activeInstance = this;
         ensureChannels(this);
     }
 
@@ -190,8 +194,8 @@ public class TrackerService extends Service {
                     wakeLock.setReferenceCounted(false);
                 }
             }
-            if (wakeLock != null && !wakeLock.isHeld()) {
-                wakeLock.acquire(12 * 60 * 60 * 1000L); // en fazla 12 saat güvenlik sınırı
+            if (wakeLock != null) {
+                wakeLock.acquire(12 * 60 * 60 * 1000L); // her durum güncellemesinde 12 saatlik pencereyi yeniler
             }
         } catch (Exception ignored) {
         }
@@ -208,6 +212,7 @@ public class TrackerService extends Service {
 
     @Override
     public void onDestroy() {
+        if (activeInstance == this) activeInstance = null;
         releaseWakeLock();
         inForeground = false;
         super.onDestroy();

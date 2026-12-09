@@ -42,11 +42,15 @@ assert.equal(parseNtfyTopic('https://baskasite.com/abc'), '');
 assert.equal(isNoResultText('Aradığınız kriterlerde özelliklerinize uygun randevu bulunamamıştır. "Alternatif Hastaneler" sekmesinden en erken 08.12.2026 09:00 tarihine randevu alabilirsiniz. (RND4023)'), true);
 assert.equal(isNoResultText('Aradığınız kriterlere uygun sonuç bulunamamıştır.'), true);
 assert.equal(isNoResultText('Dr. Örnek - 12.12.2026 09:30 Randevu Al'), false);
-// MHRS Alternatif Hastaneler / RND4003 tarihini yok sayma
+// MHRS Alternatif Hastaneler (RND4003) ve Semt Polikliniği / Ek Bina (RND4002) tarihini yok sayma
 const rnd4003 = 'Bilgi\nAradığınız kriterlerde uygun randevu bulunmaktadır.\n"Alternatif Hastaneler" sekmesinden daha erken 08.12.2026 16:05 tarihine de randevu alabilirsiniz. (RND4003)\nEn Erken Tarih\n24.12.2026 Perşembe';
 assert.equal(isAltHospitalText(rnd4003), true);
 assert.equal(isNoResultText(rnd4003), false);
 assert.deepEqual(extractSlots(stripAltHospitalText(rnd4003)), [{ iso: '2026-12-24', time: '' }]);
+const rnd4002 = 'Bilgi\nAradığınız kriterlerde uygun randevu bulunmaktadır.\n"Semt Polikliniği / Ek Bina" sekmesinden daha erken 09.12.2026 14:15 tarihine de randevu alabilirsiniz. (RND4002)\nEn Erken Tarih\n25.12.2026 Cuma';
+assert.equal(isAltHospitalText(rnd4002), true);
+assert.equal(isNoResultText(rnd4002), false);
+assert.deepEqual(extractSlots(stripAltHospitalText(rnd4002)), [{ iso: '2026-12-25', time: '' }]);
 // MHRS hız sınırı / aşırı sorgulama (RNDS1000) tespiti
 assert.equal(isRateLimitText('Belirli bir süre içerisinde hayatın olağan akışına aykırı bir şekilde çok fazla randevu sorgulaması yaptınız. Lütfen randevu işleminize Alo 182 hattı arayarak devam ediniz. (RNDS1000)'), true);
 assert.equal(isRateLimitText('Çok fazla istek gönderildi'), true);
