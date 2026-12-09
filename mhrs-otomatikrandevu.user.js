@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.4.1
+// @version      0.4.2
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -237,14 +237,35 @@
     return 0;
   }
 
+  // Profil yüklenirken tarih aralığını çözer: relDays>0 ise bugünden +relDays gün üretir; sabit tarih geçmişteyse mevcut aralığı korur.
+  function resolveProfileDates(profile, curFrom = '', curTo = '', now = new Date()) {
+    const today = todayISO(0, now);
+    const rel = Number.isFinite(Number(profile && profile.relDays)) ? Math.max(0, Math.min(30, Math.round(Number(profile.relDays)))) : 0;
+    if (rel > 0) {
+      return { from: today, to: todayISO(rel, now), relDays: rel, expired: false };
+    }
+    const pFrom = (profile && typeof profile.from === 'string') ? profile.from : '';
+    const pTo = (profile && typeof profile.to === 'string') ? profile.to : '';
+    const expired = !!(pTo && pTo < today);
+    if (expired) {
+      return { from: curFrom, to: curTo, relDays: 0, expired: true };
+    }
+    return {
+      from: pFrom ? (pFrom < today ? today : pFrom) : curFrom,
+      to: pTo || curTo,
+      relDays: 0,
+      expired: false,
+    };
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs };
+    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates };
     return;
   }
 
   /* ================= Ayarlar & durum ================= */
 
-  const DEFAULTS = { from: '', to: '', timeFrom: '', timeTo: '', workFrom: '', workTo: '', lastWorkWarn: '', lastWorkStart: '', lastWorkStop: '', minSec: 60, maxSec: 120, dailyLimit: 200, dailyCount: 0, dailyDate: '', autoBook: false, bookDelaySec: 3, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], profiles: [], activeProfile: '', ntfyTopic: '', running: false };
+  const DEFAULTS = { from: '', to: '', relDays: 0, timeFrom: '', timeTo: '', workFrom: '', workTo: '', lastWorkWarn: '', lastWorkStart: '', lastWorkStop: '', minSec: 60, maxSec: 120, dailyLimit: 200, dailyCount: 0, dailyDate: '', autoBook: false, bookDelaySec: 3, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], profiles: [], activeProfile: '', ntfyTopic: '', running: false };
   function normalizeCfg(raw) {
     const c = Object.assign({}, DEFAULTS, raw && typeof raw === 'object' ? raw : {});
     c.minSec = Math.max(30, Number(c.minSec) || DEFAULTS.minSec);
@@ -257,6 +278,7 @@
     c.running = !!c.running;
     c.from = typeof c.from === 'string' ? c.from : '';
     c.to = typeof c.to === 'string' ? c.to : '';
+    c.relDays = Number.isFinite(Number(c.relDays)) ? Math.max(0, Math.min(30, Math.round(Number(c.relDays)))) : 0;
     c.timeFrom = typeof c.timeFrom === 'string' ? c.timeFrom : '';
     c.timeTo = typeof c.timeTo === 'string' ? c.timeTo : '';
     c.workFrom = typeof c.workFrom === 'string' ? c.workFrom : '';
@@ -287,6 +309,7 @@
         name: p.name.trim().slice(0, 32),
         from: typeof p.from === 'string' ? p.from : '',
         to: typeof p.to === 'string' ? p.to : '',
+        relDays: Number.isFinite(Number(p.relDays)) ? Math.max(0, Math.min(30, Math.round(Number(p.relDays)))) : 0,
         timeFrom: typeof p.timeFrom === 'string' ? p.timeFrom : '',
         timeTo: typeof p.timeTo === 'string' ? p.timeTo : '',
         scopeSel: typeof p.scopeSel === 'string' ? p.scopeSel : '',
@@ -353,7 +376,17 @@
       label{display:flex;gap:5px;align-items:center;min-width:0}
       input[type=date],input[type=time],input[type=number],input[type=text],select{font:inherit;font-size:12px;padding:5px 6px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;color:#0f172a;width:100%;max-width:100%;min-width:0}
       select{flex:1;min-width:0;width:auto;overflow:hidden;text-overflow:ellipsis}
-      .prof-row{flex-wrap:nowrap}
+      .prof-row{flex-wrap:nowrap;padding-top:6px;border-top:1px solid #e2e8f0;margin-top:2px}
+      .box.dark .prof-row{border-top-color:#334155}
+      @media (prefers-color-scheme:dark){.prof-row{border-top-color:#334155}}
+      details.logbox summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:#475569;user-select:none}
+      details.logbox summary::-webkit-details-marker{display:none}
+      details.logbox summary span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      details.logbox summary::after{content:'▾';font-size:11px;flex:none;transition:transform .15s}
+      details.logbox[open] summary::after{transform:rotate(180deg)}
+      details.logbox pre{margin-top:6px}
+      .box.dark details.logbox summary{color:#94a3b8}
+      @media (prefers-color-scheme:dark){details.logbox summary{color:#94a3b8}}
       input[type=number]{width:58px;text-align:center}
       input[type=checkbox]{accent-color:#0f766e;width:15px;height:15px;margin:0;flex:none}
       .grow{flex:1;min-width:0}
@@ -430,6 +463,7 @@
           <div id="targets" class="tlist" hidden></div>
           <button id="pickBtn" class="btn-add" type="button">+ Favori / Ara butonu ekle</button>
           <div class="row prof-row">
+            <small>Profil</small>
             <select id="profSel" aria-label="Kayıtlı profil seç"></select>
             <button id="saveProf" class="clr" type="button">Kaydet</button>
             <button id="delProf" class="clr" type="button" aria-label="Seçili profili sil" hidden>×</button>
@@ -438,12 +472,11 @@
         <div class="card">
           <div class="row between">
             <label><input type="checkbox" id="auto"> <b>Otomatik al</b> <small>(deneysel)</small></label>
-            <label><small>Bekle (sn)</small> <input type="number" id="bookDelay" min="0" max="15"></label>
+            <small id="autoHint">Sadece bildirim</small>
           </div>
-          <small>Kapalıyken sadece bildirim + alarm verir. Otomatik alma test aşamasındadır; sonucu "Randevularım"dan kontrol et.</small>
         </div>
         <details class="card adv">
-          <summary id="advSum">Gelişmiş Ayarlar (Saat, Sıklık, Bildirim)</summary>
+          <summary id="advSum">Gelişmiş Ayarlar</summary>
           <div class="adv-body">
             <div class="grid2">
               <label class="field">Randevu Saati (Baş.)<input type="time" id="timeFrom"></label>
@@ -454,9 +487,10 @@
               <label class="field">Zamanlayıcı (Bit.)<input type="time" id="workTo"></label>
             </div>
             <div class="row"><button id="wNight" type="button">19:00–09:00</button><button id="clrWork" class="clr" type="button" aria-label="Zamanlayıcıyı kapat" hidden>Kapat ×</button></div>
-            <small>Ayarlıysa 30 dk önce uyarır; başlangıçta otomatik başlatır, bitişte durdurur. Elle açıp kapatma her zaman çalışır.</small>
+            <small>Ayarlıysa 30 dk önce uyarır; başlangıçta otomatik başlatır, bitişte durdurur.</small>
             <div class="row between"><small>Kontrol aralığı (sn)</small><span class="row"><input type="number" id="minSec" min="30"> – <input type="number" id="maxSec" min="40"></span></div>
             <div class="row between"><small>Günlük limit (0=yok)</small><span class="row"><small id="dailyInfo"></small><input type="number" id="dailyLimit" min="0" max="2000"></span></div>
+            <div class="row between"><small>Otomatik alma bekleme (sn)</small><input type="number" id="bookDelay" min="0" max="15"></div>
             <div class="row between"><button id="pickScope" type="button">Sonuç alanı seç</button><span class="row"><small id="scopeInfo"></small><button id="clrScope" class="clr" type="button" aria-label="Sonuç alanını sıfırla" hidden>×</button></span></div>
             <div class="row"><label class="grow"><small>ntfy</small> <input type="text" id="ntfy" placeholder="ör. mhrs-gizli-8x4k" autocomplete="off" spellcheck="false"></label><button id="testNtfy" type="button">Test</button></div>
             <div class="row between"><small>Önerilen: 60–120 sn · 200/gün</small><button id="resetAdv" class="clr" type="button">Varsayılana döndür</button></div>
@@ -465,16 +499,21 @@
         <p id="err" role="alert" hidden></p>
         <button id="go" type="button">▶ Takibi Başlat</button>
         <button id="cancel" type="button" hidden>Otomatik almayı iptal et</button>
-        <pre id="log" aria-live="polite"></pre>
+        <details class="card logbox">
+          <summary><span id="logLast">Kayıtlar (son 30)</span></summary>
+          <pre id="log" aria-live="polite"></pre>
+        </details>
       </div>
     </div>`;
   const $ = (id) => root.getElementById(id);
 
   function log(msg) {
-    logLines.push(new Date().toLocaleTimeString('tr-TR') + ' ' + msg);
+    const line = new Date().toLocaleTimeString('tr-TR') + ' ' + msg;
+    logLines.push(line);
     if (logLines.length > 30) logLines.shift();
     $('log').textContent = logLines.join('\n');
     $('log').scrollTop = 1e9;
+    if ($('logLast')) $('logLast').textContent = 'Kayıtlar · ' + line;
   }
   const fmtHM = (ts) => new Date(ts).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
   const pushNativeStatus = (t) => {
@@ -524,6 +563,7 @@
     $('dailyLimit').value = cfg.dailyLimit;
     $('dailyInfo').textContent = cfg.dailyLimit > 0 ? `${dq.used}/${cfg.dailyLimit}` : `${dq.used} bugün`;
     $('auto').checked = cfg.autoBook;
+    $('autoHint').textContent = cfg.autoBook ? `${cfg.bookDelaySec} sn bekleyip alır` : 'Sadece bildirim';
     $('bookDelay').value = cfg.bookDelaySec;
     $('bookDelay').disabled = !cfg.autoBook;
     $('scopeInfo').textContent = cfg.scopeSel ? 'seçili' : 'tüm sayfa';
@@ -579,12 +619,11 @@
     $('dot').classList.toggle('on', cfg.running);
     $('box').classList.toggle('on', cfg.running);
     const advTags = [];
-    if (cfg.timeFrom || cfg.timeTo) advTags.push(`Saat ${cfg.timeFrom || '00:00'}–${cfg.timeTo || '23:59'}`);
-    if (cfg.workFrom && cfg.workTo && cfg.workFrom !== cfg.workTo) advTags.push(`Zamanlayıcı ${cfg.workFrom}–${cfg.workTo}`);
+    if (cfg.timeFrom || cfg.timeTo) advTags.push(`${cfg.timeFrom || '00:00'}–${cfg.timeTo || '23:59'}`);
+    if (cfg.workFrom && cfg.workTo && cfg.workFrom !== cfg.workTo) advTags.push(`⏰${cfg.workFrom}–${cfg.workTo}`);
     if (cfg.dailyLimit > 0) advTags.push(`${dq.used}/${cfg.dailyLimit}`);
     if (cfg.ntfyTopic) advTags.push('ntfy');
-    if (cfg.scopeSel) advTags.push('Alan');
-    $('advSum').textContent = advTags.length ? `Gelişmiş Ayarlar (${advTags.join(' · ')})` : 'Gelişmiş Ayarlar (Saat, Sıklık, Bildirim)';
+    $('advSum').textContent = advTags.length ? `Gelişmiş · ${advTags.join(' · ')}` : 'Gelişmiş Ayarlar';
     validateRange();
   }
 
@@ -598,6 +637,8 @@
     } catch (e) { /* ses yoksa sessiz devam */ }
   }
   function alarm(n = 6) {
+    // Android APK'da ses/titreşim yönetimi yerel bildirim servisine bırakılır (Sessiz / Rahatsız Etme moduna uyum için).
+    if (window.AndroidBridge && window.AndroidBridge.notify) return;
     if (!audioCtx) return;
     const t0 = audioCtx.currentTime;
     for (let i = 0; i < n; i++) {
@@ -1170,21 +1211,16 @@
     return fallback;
   }
 
-  async function tryBook(scope, slot) {
+  async function tryBook(scope, slot, detail = '', notifyOnly = false) {
     const el = findSlotClickable(scope, slot);
-    if (!el) { log('Slot elemanı bulunamadı; MHRS’de elle al.'); return 'slot bulunamadı'; }
+    if (!el) {
+      notify('MHRS: randevu açıldı!', detail || fmt(slot), { priority: 'high', tags: 'calendar,bell' }); alarm();
+      log('Slot elemanı bulunamadı; MHRS’de elle al.');
+      return 'slot bulunamadı';
+    }
     if (el.scrollIntoView) el.scrollIntoView({ block: 'center' });
     el.style.outline = '3px solid #e11';
     cancelBook = false;
-    if (cfg.bookDelaySec > 0) {
-      $('cancel').hidden = false;
-      for (let s = cfg.bookDelaySec; s > 0; s--) {
-        setStatus(`otomatik alma ${s} sn`);
-        await sleep(1000);
-        if (cancelBook) { log('Otomatik alma iptal edildi.'); $('cancel').hidden = true; return 'otomatik alma iptal edildi'; }
-      }
-      $('cancel').hidden = true;
-    }
     el.click();
     await waitFor(() => findHourGroups().length > 0 || findDialogConfirm(), 6000);
     await settle(600, 3500);
@@ -1198,8 +1234,9 @@
       return '__RESUME__';
     }
 
-    // Saat grubu akordiyonu (> 08:00, > 09:00 ...) varsa uygun saati aç ve dakika slotunu seç.
+    // Saat grubu akordiyonu (> 08:00, > 09:00 ...) varsa uygun saati aç ve dakika slotunu doğrula.
     const groups = findHourGroups();
+    let pickedSlot = null;
     if (groups.length) {
       const matchingGroups = groups.filter((g) => {
         const m = TIME_ONLY_RE.exec((g.innerText || '').trim());
@@ -1209,7 +1246,6 @@
         if (cfg.timeTo && hh > cfg.timeTo.slice(0, 2)) return false;
         return true;
       });
-      let pickedSlot = null;
       for (const g of matchingGroups) {
         if (cancelBook) { log('Otomatik alma iptal edildi.'); return 'otomatik alma iptal edildi'; }
         pickedSlot = findAvailableMinuteSlot(g, groups);
@@ -1223,10 +1259,35 @@
         if (pickedSlot) break;
       }
       if (!pickedSlot) {
-        log('Uygun saat diliminde boş dakika kalmamış; takibe devam ediliyor.');
+        log('Uygun saat diliminde boş dakika yok; takibe devam ediliyor.');
         return '__RESUME__';
       }
-      log('Saat seçildi: ' + labelOf(pickedSlot));
+    }
+
+    // Gerçek müsait tarih + saat doğrulandı; şimdi bildirim + alarm ver.
+    const pickedTime = pickedSlot ? labelOf(pickedSlot) : '';
+    const confirmedDetail = pickedTime ? `${detail || fmt(slot)} · ${pickedTime}` : (detail || fmt(slot));
+    log('UYGUN: ' + confirmedDetail);
+    notify('MHRS: randevu açıldı!', confirmedDetail, { priority: 'high', tags: 'calendar,bell' });
+    alarm();
+
+    if (notifyOnly) {
+      if (pickedSlot) pickedSlot.style.outline = '3px solid #e11';
+      return 'eşleşme bulundu';
+    }
+
+    if (cfg.bookDelaySec > 0) {
+      $('cancel').hidden = false;
+      for (let s = cfg.bookDelaySec; s > 0; s--) {
+        setStatus(`otomatik alma ${s} sn`);
+        await sleep(1000);
+        if (cancelBook) { log('Otomatik alma iptal edildi.'); $('cancel').hidden = true; return 'otomatik alma iptal edildi'; }
+      }
+      $('cancel').hidden = true;
+    }
+
+    if (pickedSlot) {
+      log('Saat seçildi: ' + pickedTime);
       pickedSlot.click();
     }
 
@@ -1256,14 +1317,14 @@
   async function onMatch(scope, matches, targetName) {
     const list = matches.slice(0, 5).map(fmt).join(', ');
     const detail = targetName ? `${targetName}: ${list}` : list;
-    log('UYGUN: ' + detail);
-    notify('MHRS: randevu açıldı!', detail, { priority: 'high', tags: 'calendar,bell' }); alarm();
     clearTimeout(timer);
-    if (cfg.autoBook) {
-      const reason = await tryBook(scope, matches[0]);
+    const needsHourCheck = !!(cfg.autoBook || ((cfg.timeFrom || cfg.timeTo) && !matches[0].time));
+    if (needsHourCheck) {
+      log(`Tarih eşleşti (${detail}); saat/müsaitlik doğrulanıyor…`);
+      const reason = await tryBook(scope, matches[0], detail, !cfg.autoBook);
       if (reason === '__RESUME__' && cfg.running) {
         await returnToSearchScreen();
-        const sum = `Son kontrol: ${fmtHM(Date.now())} · kapıldı, devam`;
+        const sum = `Son kontrol: ${fmtHM(Date.now())} · uygun saat yok, devam`;
         setStatus(sum);
         schedule(false, sum);
         return;
@@ -1271,6 +1332,8 @@
       stop(reason);
       return;
     }
+    log('UYGUN: ' + detail);
+    notify('MHRS: randevu açıldı!', detail, { priority: 'high', tags: 'calendar,bell' }); alarm();
     stop('eşleşme bulundu');
   }
 
@@ -1489,7 +1552,8 @@
     save(); render(); syncNativeSchedule(); checkWorkSchedule();
     return true;
   };
-  ['from', 'to', 'timeFrom', 'timeTo', 'workFrom', 'workTo', 'minSec', 'maxSec', 'dailyLimit', 'auto', 'bookDelay', 'ntfy'].forEach((id) => $(id).addEventListener('change', readCfg));
+  ['from', 'to'].forEach((id) => $(id).addEventListener('change', () => { cfg.relDays = 0; readCfg(); }));
+  ['timeFrom', 'timeTo', 'workFrom', 'workTo', 'minSec', 'maxSec', 'dailyLimit', 'auto', 'bookDelay', 'ntfy'].forEach((id) => $(id).addEventListener('change', readCfg));
   $('wNight').addEventListener('click', () => { cfg.lastWorkStart = ''; cfg.lastWorkStop = ''; $('workFrom').value = '19:00'; $('workTo').value = '09:00'; readCfg(); log('Zamanlayıcı ayarlandı: 19:00–09:00.'); });
   $('clrWork').addEventListener('click', () => { $('workFrom').value = ''; $('workTo').value = ''; readCfg(); log('Zamanlayıcı kapatıldı.'); });
   $('resetAdv').addEventListener('click', () => {
@@ -1516,7 +1580,7 @@
     log(ok ? 'Telefona test bildirimi gönderildi.' : 'Test bildirimi gönderilemedi; internet bağlantını ve kanal adını kontrol et.');
   });
 
-  const setDays = (n) => { $('from').value = todayISO(); $('to').value = todayISO(n); readCfg(); };
+  const setDays = (n) => { cfg.relDays = n; $('from').value = todayISO(); $('to').value = todayISO(n); readCfg(); };
   $('d1').addEventListener('click', () => setDays(1));
   $('d3').addEventListener('click', () => setDays(3));
   $('d5').addEventListener('click', () => setDays(5));
@@ -1556,12 +1620,10 @@
     cfg.searchSel = cfg.targets[0] ? cfg.targets[0].sel : '';
     cfg.searchLabel = cfg.targets[0] ? cfg.targets[0].label : '';
     cfg.searchCardText = cfg.targets[0] ? cfg.targets[0].cardText : '';
-    const today = todayISO();
-    const expiredRange = p.to && p.to < today;
-    if (!expiredRange) {
-      if (p.from) cfg.from = p.from < today ? today : p.from;
-      if (p.to) cfg.to = p.to;
-    }
+    const resolved = resolveProfileDates(p, cfg.from, cfg.to);
+    cfg.from = resolved.from;
+    cfg.to = resolved.to;
+    cfg.relDays = resolved.relDays;
     cfg.timeFrom = p.timeFrom || '';
     cfg.timeTo = p.timeTo || '';
     cfg.scopeSel = p.scopeSel || '';
@@ -1569,7 +1631,8 @@
     cfg.bookDelaySec = p.bookDelaySec;
     save(); render();
     const tLabel = cfg.targets.length ? `${cfg.targets.length} favori` : 'Genel Arama';
-    log(`Profil yüklendi: ${p.name} (${tLabel})${expiredRange ? ' — geçmiş tarih yerine mevcut aralık korundu.' : '.'}`);
+    const dNote = resolved.relDays > 0 ? ` · +${resolved.relDays} gün` : resolved.expired ? ' — geçmiş tarih yerine mevcut aralık korundu' : '';
+    log(`Profil yüklendi: ${p.name} (${tLabel}${dNote}).`);
   });
   $('saveProf').addEventListener('click', () => {
     if (!readCfg()) return;
@@ -1581,6 +1644,7 @@
       name,
       from: cfg.from,
       to: cfg.to,
+      relDays: cfg.relDays,
       timeFrom: cfg.timeFrom,
       timeTo: cfg.timeTo,
       scopeSel: cfg.scopeSel,

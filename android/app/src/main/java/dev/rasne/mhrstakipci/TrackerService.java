@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
+import android.media.AudioManager;
 import android.media.Ringtone;
 import android.media.RingtoneManager;
 import android.net.Uri;
@@ -35,7 +36,23 @@ public class TrackerService extends Service {
     private static final Handler alertHandler = new Handler(Looper.getMainLooper());
     private static Ringtone activeRingtone = null;
 
+    private static boolean isSilentOrDnd(Context ctx) {
+        try {
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am != null && am.getRingerMode() != AudioManager.RINGER_MODE_NORMAL) {
+                return true;
+            }
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null && nm.getCurrentInterruptionFilter() != NotificationManager.INTERRUPTION_FILTER_ALL) {
+                return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
     private static void playAlertSound(Context ctx) {
+        if (isSilentOrDnd(ctx)) return;
         alertHandler.post(() -> {
             try {
                 if (activeRingtone != null && activeRingtone.isPlaying()) {
@@ -46,7 +63,7 @@ public class TrackerService extends Service {
                 Ringtone r = RingtoneManager.getRingtone(ctx.getApplicationContext(), uri);
                 if (r == null) return;
                 r.setAudioAttributes(new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build());
                 activeRingtone = r;

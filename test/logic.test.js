@@ -1,6 +1,6 @@
 // Saf mantık testleri: node test/logic.test.js
 const assert = require('node:assert/strict');
-const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs } = require('../mhrs-otomatikrandevu.user.js');
+const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates } = require('../mhrs-otomatikrandevu.user.js');
 
 // tarih biçimleri
 assert.deepEqual(extractSlots('Randevu: 12.12.2026 09:30'), [{ iso: '2026-12-12', time: '09:30' }]);
@@ -133,4 +133,9 @@ assert.equal(pVeryLong.delayMs, 240 * 1000);
 assert.equal(rateLimitCooldownMs(1), 60 * 60 * 1000);
 assert.equal(rateLimitCooldownMs(2), 120 * 60 * 1000);
 assert.equal(rateLimitCooldownMs(3), 0);
+// profil göreli ve sabit tarih çözümü
+const pNow = new Date(2026, 11, 20, 10, 0, 0);
+assert.deepEqual(resolveProfileDates({ relDays: 3, from: '2026-12-01', to: '2026-12-04' }, '', '', pNow), { from: '2026-12-20', to: '2026-12-23', relDays: 3, expired: false });
+assert.deepEqual(resolveProfileDates({ relDays: 0, from: '2026-12-01', to: '2026-12-04' }, '2026-12-20', '2026-12-25', pNow), { from: '2026-12-20', to: '2026-12-25', relDays: 0, expired: true });
+assert.deepEqual(resolveProfileDates({ relDays: 0, from: '2026-12-18', to: '2026-12-28' }, '', '', pNow), { from: '2026-12-20', to: '2026-12-28', relDays: 0, expired: false });
 console.log('Tüm testler geçti');
