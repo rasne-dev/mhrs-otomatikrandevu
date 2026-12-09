@@ -51,6 +51,9 @@ const rnd4002 = 'Bilgi\nAradığınız kriterlerde uygun randevu bulunmaktadır.
 assert.equal(isAltHospitalText(rnd4002), true);
 assert.equal(isNoResultText(rnd4002), false);
 assert.deepEqual(extractSlots(stripAltHospitalText(rnd4002)), [{ iso: '2026-12-25', time: '' }]);
+// Sekme başlığındaki "Semt Polikliniği / Ek Bina" veya "Alternatif Hastaneler" sonuç tarihlerini silmemeli
+const tabBarPage = 'Hastane\nSemt Polikliniği / Ek Bina\nAlternatif Hastaneler\nMEHMET HAN BOZKURT\nEn Erken Tarih\n10.12.2026 Perşembe';
+assert.deepEqual(extractSlots(stripAltHospitalText(tabBarPage)), [{ iso: '2026-12-10', time: '' }]);
 // MHRS hız sınırı / aşırı sorgulama (RNDS1000) tespiti
 assert.equal(isRateLimitText('Belirli bir süre içerisinde hayatın olağan akışına aykırı bir şekilde çok fazla randevu sorgulaması yaptınız. Lütfen randevu işleminize Alo 182 hattı arayarak devam ediniz. (RNDS1000)'), true);
 assert.equal(isRateLimitText('Çok fazla istek gönderildi'), true);

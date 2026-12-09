@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.3.7
+// @version      0.3.8
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -90,7 +90,7 @@
 
   function stripAltHospitalText(text) {
     if (typeof text !== 'string') return '';
-    return text.replace(/"?(?:Alternatif\s+Hastaneler|Semt\s+Polikliniği\s*\/\s*Ek\s+Bina)"?[\s\S]*?(?:randevu\s+alabilirsiniz\.?|\(RND\d+\)|$)/gi, ' ');
+    return text.replace(/"?(?:Alternatif\s+Hastaneler|Semt\s+Polikliniği\s*\/\s*Ek\s+Bina)"?\s+sekmesinden[\s\S]{0,220}?(?:randevu\s+alabilirsiniz\.?|\(RND400[23]\))/gi, ' ');
   }
 
   // MHRS hız sınırı / aşırı sorgulama (RNDS1000) uyarı metnini tanır.
@@ -919,23 +919,23 @@
     }
   }
 
-  // Sayfa yenilenince MHRS Ana Sayfa'ya atarsa: açık duyuru/bilgi penceresini kapatıp MENÜ -> Favorilerim'e otomatik döner.
+  // Sayfa yenilenince veya Ana Sayfa'da başlatılınca: açık duyuru/bilgi penceresini kapatıp MENÜ -> Favorilerim'e otomatik geçer.
   function findFavoritesLink() {
-    return [...document.querySelectorAll('a,button,[role="menuitem"],[role="button"],li,.ant-menu-item')].find((el) => {
-      if (!isVisible(el) || el.closest('#mhrs-takipci-host')) return false;
+    return [...document.querySelectorAll('a,button,[role="menuitem"],[role="button"],li,.ant-menu-item,span,div')].find((el) => {
+      if (!isVisible(el) || el.closest('#mhrs-takipci-host') || el.children.length > 3) return false;
       const t = (el.innerText || '').trim();
-      return /^favoriler(im)?$/i.test(t);
+      return /^favoriler(im)?$/i.test(t) || /^favori\s+randevular[ıi]m$/i.test(t);
     }) || null;
   }
 
   function findHamburgerMenuBtn() {
-    const icon = document.querySelector('header .anticon-menu, header [data-icon="menu"], .ant-layout-header .anticon-menu, .ant-layout-header [data-icon="menu"]');
+    const icon = document.querySelector('header .anticon-menu, header [data-icon="menu"], .ant-layout-header .anticon-menu, .ant-layout-header [data-icon="menu"], .anticon-menu, [data-icon="menu"]');
     if (icon) {
       const target = icon.closest(CLICKABLE) || icon.parentElement || icon;
-      if (isVisible(target)) return target;
+      if (isVisible(target) && !target.closest('#mhrs-takipci-host')) return target;
     }
-    return [...document.querySelectorAll('header button, header [role="button"], .ant-layout-header button, .ant-layout-header [role="button"], button')].find((b) => {
-      if (!isVisible(b) || b.closest('#mhrs-takipci-host')) return false;
+    return [...document.querySelectorAll('header button, header [role="button"], header div, .ant-layout-header button, .ant-layout-header [role="button"], .ant-layout-header div, button')].find((b) => {
+      if (!isVisible(b) || b.closest('#mhrs-takipci-host') || b.children.length > 4) return false;
       return /^menü$/i.test(labelOf(b));
     }) || null;
   }
