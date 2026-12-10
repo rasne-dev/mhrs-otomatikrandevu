@@ -1,6 +1,6 @@
 // Saf mantık testleri: node test/logic.test.js
 const assert = require('node:assert/strict');
-const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates } = require('../mhrs-otomatikrandevu.user.js');
+const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, formatMatchNotification } = require('../mhrs-otomatikrandevu.user.js');
 
 // tarih biçimleri
 assert.deepEqual(extractSlots('Randevu: 12.12.2026 09:30'), [{ iso: '2026-12-12', time: '09:30' }]);
@@ -143,4 +143,20 @@ const pNow = new Date(2026, 11, 20, 10, 0, 0);
 assert.deepEqual(resolveProfileDates({ relDays: 3, from: '2026-12-01', to: '2026-12-04' }, '', '', pNow), { from: '2026-12-20', to: '2026-12-23', relDays: 3, expired: false });
 assert.deepEqual(resolveProfileDates({ relDays: 0, from: '2026-12-01', to: '2026-12-04' }, '2026-12-20', '2026-12-25', pNow), { from: '2026-12-20', to: '2026-12-25', relDays: 0, expired: true });
 assert.deepEqual(resolveProfileDates({ relDays: 0, from: '2026-12-18', to: '2026-12-28' }, '', '', pNow), { from: '2026-12-20', to: '2026-12-28', relDays: 0, expired: false });
+// dakika slot ayrıştırma ve saat aralığı eşleştirme
+assert.equal(extractMinuteTime('15:45'), '15:45');
+assert.equal(extractMinuteTime('15.45'), '15:45');
+assert.equal(extractMinuteTime('9:30 - 09:45'), '09:30');
+assert.equal(extractMinuteTime('15:45\nMüsait'), '15:45');
+assert.equal(extractMinuteTime('15:45 Dolu'), '');
+assert.equal(timeInRange('15:45', '15:30', '22:00'), true);
+assert.equal(timeInRange('15.45', '15:30', '22:00'), true);
+assert.equal(timeInRange('15:15', '15:30', '22:00'), false);
+assert.equal(timeInRange('22:00', '15:30', '22:00'), true);
+// hastane adı ayıklama ve bildirim biçimlendirme
+assert.equal(extractHospitalName('Randevu Al\nİSTANBUL KARTAL DR. LÜTFİ KIRDAR ŞEHİR HASTANESİ\nDiş Hekimliği\n11.12.2026'), 'İSTANBUL KARTAL DR. LÜTFİ KIRDAR ŞEHİR HASTANESİ');
+assert.equal(extractHospitalName('Alternatif Hastaneler sekmesinden randevu alabilirsiniz.\nİSTANBUL PENDİK AĞIZ VE DİŞ SAĞLIĞI MERKEZİ'), 'İSTANBUL PENDİK AĞIZ VE DİŞ SAĞLIĞI MERKEZİ');
+assert.equal(extractHospitalName('Sadece tarih 11.12.2026', 'İSTANBUL(ANADOLU) Diş Hekimliği'), 'İSTANBUL(ANADOLU) Diş Hekimliği');
+assert.equal(formatMatchNotification({ hospital: 'KARTAL ŞEHİR HASTANESİ', date: '11.12.2026', time: '15:45' }), 'KARTAL ŞEHİR HASTANESİ\n11.12.2026 · 15:45');
+assert.equal(formatMatchNotification({ hospital: '', date: '11.12.2026', time: '15:45' }), '11.12.2026 · 15:45');
 console.log('Tüm testler geçti');

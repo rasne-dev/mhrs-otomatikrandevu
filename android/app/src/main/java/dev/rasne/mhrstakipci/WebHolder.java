@@ -76,6 +76,26 @@ public final class WebHolder {
         });
     }
 
+    public static void bookNowFromNative() {
+        mainHandler.post(() -> {
+            if (webView != null) {
+                webView.onResume();
+                webView.resumeTimers();
+                webView.evaluateJavascript("window.__mhrsBookNow && window.__mhrsBookNow();", null);
+            }
+        });
+    }
+
+    public static void continueSearchFromNative() {
+        mainHandler.post(() -> {
+            if (webView != null) {
+                webView.onResume();
+                webView.resumeTimers();
+                webView.evaluateJavascript("window.__mhrsContinueSearch && window.__mhrsContinueSearch();", null);
+            }
+        });
+    }
+
     private static PendingIntent tickAlarmIntent(Context ctx) {
         Intent i = new Intent(ctx, TickReceiver.class);
         return PendingIntent.getBroadcast(ctx, 101, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -495,6 +515,16 @@ public final class WebHolder {
         @JavascriptInterface
         public void notify(String title, String body, boolean highPriority) {
             mainHandler.post(() -> TrackerService.sendAlert(appCtx, title, body, highPriority));
+        }
+
+        @JavascriptInterface
+        public void notifyMatch(String title, String body) {
+            mainHandler.post(() -> TrackerService.sendMatchAlert(appCtx, title, body));
+        }
+
+        @JavascriptInterface
+        public void clearMatchNotif() {
+            mainHandler.post(() -> TrackerService.cancelMatchAlert(appCtx));
         }
 
         @JavascriptInterface

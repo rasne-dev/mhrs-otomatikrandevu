@@ -4,9 +4,10 @@ Tampermonkey userscript: MHRS'de kullanıcının seçtiği doktor/klinik için t
 
 ## Mimari (doğrulanmış)
 - Tek kaynak userscript: `mhrs-otomatikrandevu.user.js` (derleme yok, bağımlılık yok).
-- Opsiyonel Android APK sarmalayıcı (`android/`): Native WebView + `ForegroundService` (`TrackerService`) + `PARTIAL_WAKE_LOCK` ile ekran kapalı/arka planda çalışma. `mhrs-otomatikrandevu.user.js` dosyasını derleme sırasında otomatik `assets/` içine kopyalar ve `AndroidBridge` ile yerel bildirim/servis bağlantısı kurar.
-- Üst kısım: saf mantık (`extractSlots`, `filterSlots`, `randInt`, `todayISO`, `parseNtfyTopic`). Node'da `require` edilince yalnızca bunlar export edilir, UI kurulmaz.
-- Alt kısım: Shadow DOM panel, kontrol döngüsü (`cycle`), captcha/oturum/hız sınırı tespiti (`detectBlock`), opsiyonel `ntfy.sh` telefon bildirimi (`sendNtfy`, `@grant GM_xmlhttpRequest` + `@connect ntfy.sh`), otomatik alma (`tryBook`).
+- Opsiyonel Android APK sarmalayıcı (`android/`): Native WebView (`MutableContextWrapper` + `WebHolder`) + `ForegroundService` (`TrackerService`, 12s yenilenen `PARTIAL_WAKE_LOCK`, Sessiz/Rahatsız Etme uyumlu bildirim) + `AlarmManager` (`TickReceiver` ile Doze-dayanıklı takip ve zamanlayıcı uyandırması) + `ConnectivityManager.NetworkCallback` (ağ geçişi kurtarma) + `ApkFileProvider` ile uygulama içi APK güncelleme + cihaz temasına otomatik uyumlu karanlık mod. `mhrs-otomatikrandevu.user.js` derleme sırasında otomatik `assets/` içine kopyalanır.
+- Üst kısım: saf mantık (`extractSlots`, `filterSlots`, `randInt`, `todayISO`, `parseNtfyTopic`, `isNoResultText`, `isAltHospitalText`, `stripAltHospitalText`, `isRateLimitText`, `isBookingInfoText`, `isSlotGoneText`, `workScheduleState`, `dailyQuotaState`, `nextCheckDelayMs`, `rateLimitCooldownMs`, `resolveProfileDates`, `shuffleIndices`). Node'da `require` edilince yalnızca bunlar export edilir, UI kurulmaz.
+- Alt kısım: Shadow DOM panel (sağ kenar kulakçıkta canlı sayaç, dışarı dokununca gizleme, açılır `Kayıtlar` son 30 satır, kayıtlı profiller + göreli tarih, otomatik zamanlayıcı), kontrol döngüsü (`cycle`, ana sayfadan `MENÜ -> Favorilerim` otomatik dönüş), MHRS pencere yönetimi (`RND4023`, `RND4003`, `RND4002`, `RNDS1000` kademeli dinlenme, `RNDEAH`, `RND5003` elle-onay kalkanı, `RND3029` otomatik devam), opsiyonel `ntfy.sh` bildirimi, otomatik alma (`tryBook` — çoklu doktor, mavi slot önceliği, 3 dk manuel bekleme sonrası otomatik devam).
+- Sürüm betiği: `release.bat` (`--dry-run` destekli; 0–9 ondalık devir, `versionCode` artışı, `node --check`, `node test/logic.test.js`, `gradle assembleDebug` → `dist\mhrs-otomatikrandevu.user.js` ve `dist\mhrs-takipci.apk`).
 - Ayarlar `GM_getValue/GM_setValue` ile `cfg` anahtarında JSON saklanır.
 - MHRS DOM seçicileri **doğrulanmadı**; metin tabanlı bulma + kullanıcının "alan seç" ile kaydettiği CSS yolu kullanılır.
 
@@ -22,4 +23,5 @@ Tampermonkey userscript: MHRS'de kullanıcının seçtiği doktor/klinik için t
 ## Doğrulama
 - `node --check mhrs-otomatikrandevu.user.js`
 - `node test/logic.test.js`
-- Gerçek MHRS üzerinde elle test gerekli (otomatik test yok).
+- Android: `android/` içinde `gradle assembleDebug --no-daemon --console=plain` (veya `.\release.bat --dry-run`)
+- Gerçek MHRS üzerinde elle test gerekli.

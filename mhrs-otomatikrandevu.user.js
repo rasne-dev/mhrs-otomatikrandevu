@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.4.7
+// @version      0.4.8
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -268,8 +268,49 @@
     };
   }
 
+  // Slot butonundaki saat bilgisini ayrıştırır (ör. "15:45", "15.45", "15:45 - 16:00", "15:45 Müsait").
+  function extractMinuteTime(raw) {
+    if (typeof raw !== 'string') return '';
+    const cleaned = raw.replace(/\s+/g, ' ').trim();
+    if (!cleaned || cleaned.length > 32) return '';
+    if (/\b(dolu|kapal[ıi]|pasif)\b/i.test(cleaned)) return '';
+    const m = /^([01]?\d|2[0-3])[:.]([0-5]\d)(?:\s*[-–]\s*[01]?\d[:.][0-5]\d)?(?:\s+[^\d]{1,16})?$/.exec(cleaned);
+    return m ? `${pad(+m[1])}:${m[2]}` : '';
+  }
+
+  function timeInRange(hhmm, timeFrom = '', timeTo = '') {
+    const norm = extractMinuteTime(hhmm);
+    if (!norm) return false;
+    if (timeFrom && norm < timeFrom) return false;
+    if (timeTo && norm > timeTo) return false;
+    return true;
+  }
+
+  // MHRS kart/ekran metninden hastane/kurum adını ayıklar; bulamazsa yedek etiketi döndürür.
+  function extractHospitalName(text, fallback = '') {
+    const cleanFb = typeof fallback === 'string' ? fallback.replace(/\s+/g, ' ').trim().slice(0, 90) : '';
+    if (typeof text !== 'string' || !text.trim()) return cleanFb;
+    const lines = text.split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const hospitalRe = /(hastane(si)?|ağız\s+ve\s+diş\s+sağlığı(\s+merkezi)?|tıp\s+fakültesi|eğitim\s+ve\s+araştırma|şehir\s+hastanesi|devlet\s+hastanesi|polikliniği|tıp\s+merkezi|sağlık\s+merkezi)/;
+    const noiseRe = /(alternatif\s+hastaneler|semt\s+polikliniği\s*\/\s*ek\s+bina|bu\s+hastane\s+bir\s+eğitim|sekmesinden|randevu\s+alabilirsiniz|uzman\s+ve\s+ekibi)/;
+    for (const line of lines) {
+      if (line.length < 6 || line.length > 120) continue;
+      const low = line.toLocaleLowerCase('tr');
+      if (noiseRe.test(low)) continue;
+      if (hospitalRe.test(low)) return line;
+    }
+    return cleanFb;
+  }
+
+  function formatMatchNotification({ hospital = '', date = '', time = '', fallback = '' } = {}) {
+    const dt = [date, time].filter(Boolean).join(' · ');
+    const h = (hospital || '').trim();
+    if (h && dt) return `${h}\n${dt}`;
+    return h || dt || fallback || '';
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates };
+    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, formatMatchNotification };
     return;
   }
 
@@ -344,7 +385,7 @@
 
   if (document.getElementById('mhrs-takipci-host')) return;
 
-  let timer = null, tickTimer = null, nextAt = 0, backoff = 1, busy = false, busySince = 0, cancelBook = false, origTitle = null, cancelActivePick = null, targetIdx = 0, targetQueue = [], waitingOffline = false, sessionChecks = 0, nextBreakAt = randInt(12, 18), lastPaceMult = 1, cooldownUntil = 0, rateLimitHits = 0;
+  let timer = null, tickTimer = null, nextAt = 0, backoff = 1, busy = false, busySince = 0, cancelBook = false, origTitle = null, cancelActivePick = null, targetIdx = 0, targetQueue = [], waitingOffline = false, sessionChecks = 0, nextBreakAt = randInt(12, 18), lastPaceMult = 1, cooldownUntil = 0, rateLimitHits = 0, pendingMatchDecision = null, awaitingMatchDecision = false;
   const logLines = [];
   const sleep = (ms) => (window.__nativeDelay ? window.__nativeDelay(ms) : new Promise((r) => setTimeout(r, ms)));
   const isVisible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
@@ -432,6 +473,11 @@
       #go.stop{background:#dc2626}
       #go.stop:hover:not(:disabled){background:#b91c1c}
       #cancel{width:100%;padding:7px 10px;border:none;border-radius:8px;background:#f59e0b;color:#fff;font-weight:600}
+      #matchBar{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+      #bookNowBtn{padding:8px 10px;border:none;border-radius:8px;background:#0f766e;color:#fff;font-weight:600}
+      #bookNowBtn:hover:not(:disabled){background:#115e59}
+      #contSearchBtn{padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;background:#f1f5f9;color:#0f172a;font-weight:600}
+      .box.dark #contSearchBtn{background:#334155;color:#f1f5f9;border-color:#475569}
       #err{color:#dc2626;background:#fef2f2;border:1px solid #fecaca;padding:5px 8px;border-radius:7px;font-size:11.5px;margin:0}
       pre{margin:0;max-height:120px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:11px/1.4 ui-monospace,monospace;background:#0f172a;color:#e2e8f0;padding:7px 8px;border-radius:8px}
       small{opacity:.8;font-size:11px}
@@ -512,6 +558,7 @@
         <p id="err" role="alert" hidden></p>
         <button id="go" type="button">▶ Takibi Başlat</button>
         <button id="cancel" type="button" hidden>Otomatik almayı iptal et</button>
+        <div id="matchBar" hidden><button id="bookNowBtn" type="button">✓ Randevuyu Al</button><button id="contSearchBtn" type="button">↻ Aramaya Devam</button></div>
         <details class="card logbox">
           <summary><span id="logLast">Kayıtlar (son 30)</span></summary>
           <pre id="log" aria-live="polite"></pre>
@@ -716,6 +763,31 @@
       try { window.AndroidBridge.notify(title, body, !ntfyOpts || ntfyOpts.priority === 'high'); } catch (e) { /* yoksay */ }
     }
     if (cfg.ntfyTopic) sendNtfy(title, body, ntfyOpts);
+  }
+
+  function notifyMatch(title, body, ntfyOpts) {
+    try {
+      if ('Notification' in window && Notification.permission === 'granted') new Notification(title, { body, requireInteraction: true });
+    } catch (e) { /* bildirim desteklenmiyor */ }
+    if (origTitle === null) {
+      origTitle = document.title;
+      window.addEventListener('focus', () => {
+        if (origTitle !== null) { document.title = origTitle; origTitle = null; }
+      }, { once: true });
+    }
+    document.title = '🔔 ' + title;
+    if (window.AndroidBridge && window.AndroidBridge.notifyMatch) {
+      try { window.AndroidBridge.notifyMatch(title, body); } catch (e) { /* yoksay */ }
+    } else if (window.AndroidBridge && window.AndroidBridge.notify) {
+      try { window.AndroidBridge.notify(title, body, true); } catch (e) { /* yoksay */ }
+    }
+    if (cfg.ntfyTopic) sendNtfy(title, body, ntfyOpts);
+  }
+
+  function clearMatchNotif() {
+    if (window.AndroidBridge && window.AndroidBridge.clearMatchNotif) {
+      try { window.AndroidBridge.clearMatchNotif(); } catch (e) { /* yoksay */ }
+    }
   }
 
   /* ================= Sayfa etkileşimi ================= */
@@ -1179,7 +1251,11 @@
     cfg.running = false; save();
     clearTimeout(timer); backoff = 1; waitingOffline = false; sessionChecks = 0; nextBreakAt = randInt(12, 18); lastPaceMult = 1; targetQueue = []; cooldownUntil = 0; rateLimitHits = 0;
     cancelBook = true;
+    pendingMatchDecision = null;
+    awaitingMatchDecision = false;
     $('cancel').hidden = true;
+    $('matchBar').hidden = true;
+    clearMatchNotif();
     if (window.AndroidBridge && window.AndroidBridge.setTracking) {
       try { window.AndroidBridge.setTracking(false); } catch (e) { /* yoksay */ }
     }
@@ -1193,17 +1269,11 @@
     stop(reason);
   }
 
-  const TIME_ONLY_RE = /^([01]?\d|2[0-3]):([0-5]\d)$/;
-  const TIME_START_RE = /^([01]?\d|2[0-3]):([0-5]\d)(?:\s*[-–]\s*[01]?\d:[0-5]\d)?$/;
+  const TIME_ONLY_RE = /^([01]?\d|2[0-3])[:.]([0-5]\d)$/;
 
   function timeMatchesCfg(hhmm) {
     if (!hhmm) return true;
-    const m = /^([01]?\d|2[0-3]):([0-5]\d)/.exec(hhmm.trim());
-    if (!m) return false;
-    const norm = `${pad(+m[1])}:${m[2]}`;
-    if (cfg.timeFrom && norm < cfg.timeFrom) return false;
-    if (cfg.timeTo && norm > cfg.timeTo) return false;
-    return true;
+    return timeInRange(hhmm, cfg.timeFrom, cfg.timeTo);
   }
 
   function isDisabledEl(el) {
@@ -1235,46 +1305,91 @@
     return raw.filter((el) => !raw.some((other) => other !== el && other.contains(el)));
   }
 
-  function isBluePrimaryBtn(el) {
-    if (!el) return false;
-    if (el.classList && el.classList.contains('ant-btn-primary')) return true;
-    try {
-      const bg = getComputedStyle(el).backgroundColor || '';
-      const m = /rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?/.exec(bg);
-      if (m) {
-        const r = +m[1], g = +m[2], b = +m[3], a = m[4] === undefined ? 1 : +m[4];
-        const sat = Math.max(r, g, b) - Math.min(r, g, b);
-        if (a > 0.5 && sat >= 35) return true;
-      }
-    } catch (e) { /* yoksay */ }
+  function isColoredNonRed(colorStr, minSat = 35) {
+    const m = /rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?/.exec(colorStr || '');
+    if (!m) return false;
+    const r = +m[1], g = +m[2], b = +m[3], a = m[4] === undefined ? 1 : +m[4];
+    if (a <= 0.5) return false;
+    if (r > 170 && r > g + 50 && r > b + 50) return false; // kırmızı / dolu uyarısı
+    return (Math.max(r, g, b) - Math.min(r, g, b)) >= minSat;
+  }
+
+  function isAvailableSlotBtn(el) {
+    if (!el || isDisabledEl(el)) return false;
+    if (el.classList && (el.classList.contains('ant-btn-dangerous') || el.classList.contains('ant-btn-danger'))) return false;
+    if (el.classList && (el.classList.contains('ant-btn-primary') || el.classList.contains('ant-tag-blue') || el.classList.contains('ant-tag-green') || el.classList.contains('ant-tag-cyan'))) return true;
+    const nodes = [el, el.firstElementChild].filter(Boolean);
+    for (const n of nodes) {
+      try {
+        const cs = getComputedStyle(n);
+        if (cs.backgroundImage && cs.backgroundImage !== 'none') return true;
+        if (isColoredNonRed(cs.backgroundColor, 35)) return true;
+        if (isColoredNonRed(cs.borderTopColor || cs.borderColor, 45) && isColoredNonRed(cs.color, 45)) return true;
+      } catch (e) { /* yoksay */ }
+    }
     return false;
   }
 
-  // Açılan saat grubunun içindeki ilk müsait (mavi dolgulu) dakika butonunu (ör. 13:15) bulur.
-  function findAvailableMinuteSlot(groupEl, allGroups = []) {
+  function getHourGroupContainer(groupEl) {
     const item = groupEl && groupEl.closest ? groupEl.closest('.ant-collapse-item') : null;
-    const container = (item && item.querySelector('.ant-collapse-content-box, .ant-collapse-content'))
+    if (item) {
+      return item.querySelector('.ant-collapse-content-box, .ant-collapse-content') || null;
+    }
+    return (groupEl && groupEl.nextElementSibling)
       || document.querySelector('.ant-collapse-content-active')
-      || (groupEl && groupEl.nextElementSibling)
       || document.body;
+  }
+
+  function collectGroupTimes(groupEl, allGroups = []) {
+    const container = getHourGroupContainer(groupEl);
+    if (!container) return [];
+    const isGroupHeader = (el) => el === groupEl || (groupEl && groupEl.contains(el)) || allGroups.some((g) => g === el || g.contains(el));
+    const found = [];
+    for (const b of container.querySelectorAll(`${CLICKABLE}, .ant-btn, .ant-tag, [class*="slot" i], [class*="saat" i], span`)) {
+      if (!isVisible(b) || b.closest('#mhrs-takipci-host, .ant-collapse-header, header, nav') || isGroupHeader(b)) continue;
+      if (b.children.length > 4) continue;
+      const t = extractMinuteTime(labelOf(b) || b.textContent || '');
+      if (t && !found.includes(t)) {
+        found.push(t);
+        if (found.length >= 6) break;
+      }
+    }
+    return found;
+  }
+
+  // Açılan saat grubunun içindeki ilk müsait (renkli/aktif) dakika butonunu (ör. 15:45) bulur.
+  function findAvailableMinuteSlot(groupEl, allGroups = []) {
+    const container = getHourGroupContainer(groupEl);
+    if (!container) return null;
     const isGroupHeader = (el) => el === groupEl || (groupEl && groupEl.contains(el)) || allGroups.some((g) => g === el || g.contains(el));
     const candidates = [...container.querySelectorAll(`${CLICKABLE}, .ant-btn, .ant-tag, [class*="slot" i], [class*="saat" i], span, div`)];
     let fallback = null;
     for (const b of candidates) {
       if (!isVisible(b) || isDisabledEl(b) || b.closest('#mhrs-takipci-host, .ant-collapse-header, header, nav') || isGroupHeader(b)) continue;
-      if (b.children.length > 2) continue;
-      const t = (labelOf(b) || b.textContent || '').trim();
-      if (!TIME_START_RE.test(t) || !timeMatchesCfg(t)) continue;
+      if (b.children.length > 4) continue;
+      const t = extractMinuteTime(labelOf(b) || b.textContent || '');
+      if (!t || !timeMatchesCfg(t)) continue;
       const clickTarget = b.closest(CLICKABLE + ', .ant-btn, .ant-tag') || b;
       if (isDisabledEl(clickTarget) || isGroupHeader(clickTarget)) continue;
-      if (isBluePrimaryBtn(clickTarget)) return clickTarget;
-      // Kenarlıklı/dolgusuz .ant-btn slotları MHRS'de dolu demektir; yalnızca standart .ant-btn dışı yapılarda yedeğe düş.
+      if (isAvailableSlotBtn(clickTarget)) return clickTarget;
+      // Kenarlıklı/dolgusuz gri .ant-btn slotları MHRS'de dolu demektir; yalnızca standart .ant-btn dışı yapılarda yedeğe düş.
       if (!fallback && !(clickTarget.classList && clickTarget.classList.contains('ant-btn'))) fallback = clickTarget;
     }
     return fallback;
   }
 
-  async function tryBook(scope, slot, detail = '', notifyOnly = false, skipCount = 0) {
+  function cardHospitalOf(el, fallback = '') {
+    let node = el;
+    let bestText = '';
+    for (let i = 0; node && i < 6 && node !== document.body; i++, node = node.parentElement) {
+      const t = (node.innerText || '').trim();
+      if (t.length >= 15 && t.length <= 500) bestText = t;
+      if (t.length > 500) break;
+    }
+    return extractHospitalName(bestText, fallback);
+  }
+
+  async function tryBook(scope, slot, detail = '', notifyOnly = false, skipCount = 0, fallbackHospital = '') {
     const el = findSlotClickable(scope, slot, skipCount);
     if (!el) {
       if (skipCount > 0) return '__NO_MORE__';
@@ -1282,6 +1397,7 @@
       log('Slot elemanı bulunamadı; MHRS’de elle al.');
       return 'slot bulunamadı';
     }
+    const cardHospital = cardHospitalOf(el, fallbackHospital);
     if (el.scrollIntoView) el.scrollIntoView({ block: 'center' });
     el.style.outline = '3px solid #e11';
     cancelBook = false;
@@ -1291,16 +1407,19 @@
     if (cancelBook) { log('Otomatik alma iptal edildi.'); return 'otomatik alma iptal edildi'; }
 
     // Güvenlik: MHRS randevu kapılınca uzak bir tarihe (ör. 21.12) düşmüş olabilir; ekrandaki tarihi doğrula.
-    const pageDates = extractSlots(stripAltHospitalText(document.body ? document.body.innerText || '' : ''));
+    const pageText = stripAltHospitalText(document.body ? document.body.innerText || '' : '');
+    const pageDates = extractSlots(pageText);
     const validDates = filterSlots(pageDates, cfg.from || todayISO(), cfg.to);
     if (pageDates.length && !validDates.length) {
       log(`Uygun tarih kapılmış (ekrandaki en yakın: ${fmt(pageDates[0])}); takibe devam ediliyor.`);
       return '__RESUME__';
     }
+    const pageHospital = extractHospitalName(pageText, cardHospital);
 
     // Saat grubu akordiyonu (> 08:00, > 09:00 ...) varsa uygun saati aç ve dakika slotunu doğrula.
     const groups = findHourGroups();
     let pickedSlot = null;
+    const seenInGroups = [];
     if (groups.length) {
       const matchingGroups = groups.filter((g) => {
         const m = TIME_ONLY_RE.exec(cleanHourText(g));
@@ -1318,52 +1437,93 @@
         if (g.scrollIntoView) g.scrollIntoView({ block: 'center' });
         if (!item || !item.classList.contains('ant-collapse-item-active')) {
           g.click();
-          await sleep(200);
+          await sleep(250);
           if (item && !item.classList.contains('ant-collapse-item-active')) {
-            g.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+            const inner = g.querySelector('.ant-collapse-expand-icon, [role="img"], svg, span') || g;
+            ['pointerdown', 'mousedown', 'mouseup', 'click'].forEach((ev) => {
+              inner.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true }));
+            });
           }
         }
         pickedSlot = await waitFor(() => findAvailableMinuteSlot(g, groups), 3500);
         if (pickedSlot) break;
+        collectGroupTimes(g, groups).forEach((t) => { if (!seenInGroups.includes(t)) seenInGroups.push(t); });
       }
       if (!pickedSlot) {
         const gNames = matchingGroups.map(cleanHourText).join(', ');
-        log(gNames ? `Uygun saat diliminde (${gNames}) müsait mavi dakika bulunamadı; devam ediliyor.` : 'Seçili saat aralığına uyan saat grubu yok; devam ediliyor.');
+        const seenNote = seenInGroups.length ? ` (görülen: ${seenInGroups.slice(0, 5).join(', ')})` : '';
+        log(gNames ? `Uygun saat diliminde (${gNames}) müsait dakika bulunamadı${seenNote}; devam ediliyor.` : 'Seçili saat aralığına uyan saat grubu yok; devam ediliyor.');
         return '__RESUME__';
       }
     }
 
-    // Gerçek müsait tarih + saat doğrulandı; şimdi bildirim + alarm ver.
-    const pickedTime = pickedSlot ? labelOf(pickedSlot) : '';
-    const confirmedDetail = pickedTime ? `${detail || fmt(slot)} · ${pickedTime}` : (detail || fmt(slot));
-    log('UYGUN: ' + confirmedDetail);
-    notify('MHRS: randevu açıldı!', confirmedDetail, { priority: 'high', tags: 'calendar,bell' });
-    alarm();
+    // Gerçek müsait tarih + saat + hastane doğrulandı; şimdi bildirim + alarm ver.
+    const pickedTime = pickedSlot ? (extractMinuteTime(labelOf(pickedSlot)) || labelOf(pickedSlot)) : (slot.time || '');
+    const dateStr = fmt({ iso: slot.iso, time: '' });
+    const matchBody = formatMatchNotification({
+      hospital: pageHospital,
+      date: dateStr,
+      time: pickedTime,
+      fallback: detail || fmt(slot),
+    });
+    log('UYGUN: ' + matchBody.replace(/\n/g, ' · '));
 
+    let fromActionBook = false;
     if (notifyOnly) {
+      notifyMatch('MHRS: Randevu bulundu!', matchBody, { priority: 'high', tags: 'calendar,bell' });
+      alarm();
       if (pickedSlot) pickedSlot.style.outline = '3px solid #e11';
-      log('Elle alman için 3 dk bekleniyor; işlem yapılmazsa takip otomatik devam edecek.');
+      awaitingMatchDecision = true;
+      pendingMatchDecision = null;
+      $('matchBar').hidden = false;
+      log('Bildirimden "Randevuyu Al" veya "Aramaya Devam Et" seçilebilir (3 dk bekleniyor)…');
+      const endDecision = () => {
+        awaitingMatchDecision = false;
+        pendingMatchDecision = null;
+        $('matchBar').hidden = true;
+        clearMatchNotif();
+      };
       for (let s = 180; s > 0; s--) {
-        if (!cfg.running) return 'durduruldu';
+        busySince = Date.now();
+        if (!cfg.running) { endDecision(); return 'durduruldu'; }
+        if (pendingMatchDecision === 'continue') {
+          endDecision();
+          log('Kullanıcı seçimi: aramaya devam ediliyor.');
+          return '__RESUME__';
+        }
+        if (pendingMatchDecision === 'book') {
+          endDecision();
+          fromActionBook = true;
+          log('Bildirimden "Randevuyu Al" seçildi; randevu alınıyor…');
+          break;
+        }
         const gone = findSlotGoneModal();
         if (gone) {
+          endDecision();
           if (gone.okBtn) gone.okBtn.click();
           await settle(400, 2000);
           log('Bu randevu başkası tarafından kapılmış; takibe devam ediliyor.');
           return '__RESUME__';
         }
         if (findDialogConfirm() || findBookingInfoModal()) {
+          endDecision();
           return 'eşleşme bulundu';
         }
-        setStatus(`elle al (${s} sn)`);
+        setStatus(`karar bekleniyor (${s} sn)`);
         await sleep(1000);
       }
-      if (!cfg.running) return 'durduruldu';
-      log('3 dk içinde işlem yapılmadı; aramaya otomatik devam ediliyor.');
-      return '__RESUME__';
+      if (!fromActionBook) {
+        endDecision();
+        if (!cfg.running) return 'durduruldu';
+        log('3 dk içinde işlem yapılmadı; aramaya otomatik devam ediliyor.');
+        return '__RESUME__';
+      }
+    } else {
+      notify('MHRS: randevu açıldı!', matchBody, { priority: 'high', tags: 'calendar,bell' });
+      alarm();
     }
 
-    if (cfg.bookDelaySec > 0) {
+    if (!fromActionBook && cfg.bookDelaySec > 0) {
       $('cancel').hidden = false;
       for (let s = cfg.bookDelaySec; s > 0; s--) {
         setStatus(`otomatik alma ${s} sn`);
@@ -1394,6 +1554,7 @@
       if (goneModal.okBtn) goneModal.okBtn.click();
       await settle(400, 2000);
       log('Bu randevu başkası tarafından kapılmış; takibe devam ediliyor.');
+      if (fromActionBook) notify('MHRS: Randevu kapılmış', `${matchBody}\nBaşkası tarafından alınmış; aramaya devam ediliyor.`, { priority: 'default', tags: 'repeat' });
       return '__RESUME__';
     }
     const infoModal = findBookingInfoModal();
@@ -1416,6 +1577,7 @@
         .flatMap((d) => [...d.querySelectorAll(CLICKABLE)].filter(isVisible).map(labelOf))
         .filter(Boolean).slice(0, 4).join(', ');
       log(`Onay butonu bulunamadı${dlgBtns ? ' (' + dlgBtns + ')' : ''}; MHRS’de elle onayla.`);
+      if (fromActionBook) notify('MHRS: elle onay gerekli', `${matchBody}\nOnay butonu bulunamadı; uygulamayı açıp kontrol et.`, { priority: 'high', tags: 'warning' });
       alarm();
       return 'elle onay gerekli';
     }
@@ -1440,28 +1602,32 @@
       if (afterConfirm.okBtn) afterConfirm.okBtn.click();
       await settle(400, 2000);
       log('Bu randevu başkası tarafından kapılmış; takibe devam ediliyor.');
+      if (fromActionBook) notify('MHRS: Randevu kapılmış', `${matchBody}\nBaşkası tarafından alınmış; aramaya devam ediliyor.`, { priority: 'default', tags: 'repeat' });
       return '__RESUME__';
     }
     log('Onay tıklandı. Sonucu MHRS’de "Randevularım"dan kontrol et.');
+    if (fromActionBook) {
+      notify('MHRS: Randevu alındı!', `${matchBody}\nSonucu MHRS "Randevularım"dan kontrol et.`, { priority: 'high', tags: 'white_check_mark' });
+    }
     alarm(3);
-    return 'otomatik alma denendi';
+    return fromActionBook ? 'bildirimden alındı' : 'otomatik alma denendi';
   }
 
-  async function onMatch(scope, matches, targetName) {
+  async function onMatch(scope, matches, targetName, fallbackHospital = '') {
     const list = matches.slice(0, 5).map(fmt).join(', ');
     const detail = targetName ? `${targetName}: ${list}` : list;
     clearTimeout(timer);
-    const needsHourCheck = !!(cfg.autoBook || ((cfg.timeFrom || cfg.timeTo) && !matches[0].time));
+    const needsHourCheck = !!(cfg.autoBook || ((cfg.timeFrom || cfg.timeTo) && !matches[0].time) || findSlotClickable(scope, matches[0]));
     if (needsHourCheck) {
       log(`Tarih eşleşti (${detail}); saat/müsaitlik doğrulanıyor…`);
       let reason = '__RESUME__';
-      for (let docTry = 0; docTry < 3; docTry++) {
+      for (let docTry = 0; docTry < 8; docTry++) {
         if (!cfg.running) return;
         const curScope = getScope();
-        reason = await tryBook(curScope, matches[0], detail, !cfg.autoBook, docTry);
+        reason = await tryBook(curScope, matches[0], detail, !cfg.autoBook, docTry, fallbackHospital);
         if (reason === '__NO_MORE__') { reason = '__RESUME__'; break; }
         if (reason !== '__RESUME__') break;
-        // İlk doktorda seçili saat aralığında boşluk yoksa bir geriye dönüp sıradaki doktora bak (en fazla 3 doktor).
+        // İlk doktorda seçili saat aralığında boşluk yoksa bir geriye dönüp sıradaki doktora bak (en fazla 8 doktor).
         const backBtn = findBackButton();
         if (backBtn) {
           backBtn.click();
@@ -1481,8 +1647,14 @@
       stop(reason);
       return;
     }
-    log('UYGUN: ' + detail);
-    notify('MHRS: randevu açıldı!', detail, { priority: 'high', tags: 'calendar,bell' }); alarm();
+    const body = formatMatchNotification({
+      hospital: extractHospitalName(scope.innerText || '', fallbackHospital),
+      date: fmt({ iso: matches[0].iso, time: '' }),
+      time: matches[0].time || '',
+      fallback: detail,
+    });
+    log('UYGUN: ' + body.replace(/\n/g, ' · '));
+    notify('MHRS: randevu açıldı!', body, { priority: 'high', tags: 'calendar,bell' }); alarm();
     stop('eşleşme bulundu');
   }
 
@@ -1656,7 +1828,8 @@
         advanceTarget();
         return schedule(false, sum);
       }
-      await onMatch(scope, matches, targetName);
+      const fallbackHospital = (activeTarget && (activeTarget.cardText || activeTarget.label)) || '';
+      await onMatch(scope, matches, targetName, fallbackHospital);
     } catch (e) {
       console.warn('[MHRS Takipçi]', e);
       log('Kontrol sırasında beklenmeyen bir sorun oluştu; biraz sonra tekrar denenecek.');
@@ -1821,6 +1994,8 @@
     log(`Profil silindi: ${name}.`);
   });
   $('cancel').addEventListener('click', () => { cancelBook = true; });
+  $('bookNowBtn').addEventListener('click', () => { if (awaitingMatchDecision) pendingMatchDecision = 'book'; });
+  $('contSearchBtn').addEventListener('click', () => { if (awaitingMatchDecision) pendingMatchDecision = 'continue'; });
   $('tg').addEventListener('click', (e) => { e.stopPropagation(); setCollapsed(!$('bd').hidden); });
   $('hd').addEventListener('click', () => { if ($('bd').hidden) setCollapsed(false); });
   document.addEventListener('pointerdown', (e) => {
@@ -1927,7 +2102,7 @@
     }
     const now = Date.now();
     if (busy) {
-      if (busySince > 0 && now - busySince > 90000) {
+      if (!awaitingMatchDecision && busySince > 0 && now - busySince > 90000) {
         busy = false;
         busySince = 0;
         log('Kontrol uzun süre yanıt vermedi; döngü yeniden başlatılıyor.');
@@ -1948,6 +2123,8 @@
   setInterval(checkWorkSchedule, 30 * 1000);
 
   window.__mhrsStop = () => { if (cfg.running) { stop('bildirimden durduruldu'); log('Bildirimden durduruldu.'); } };
+  window.__mhrsBookNow = () => { if (awaitingMatchDecision) pendingMatchDecision = 'book'; };
+  window.__mhrsContinueSearch = () => { if (awaitingMatchDecision) pendingMatchDecision = 'continue'; };
   window.__mhrsTick = () => { if (cfg.running && !busy) cycle(); };
   window.__mhrsOnline = () => { resumeIfOnline(); };
   window.__mhrsCheckSchedule = () => { checkWorkSchedule(); };

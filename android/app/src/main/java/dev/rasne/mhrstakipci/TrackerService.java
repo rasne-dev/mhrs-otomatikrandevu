@@ -24,6 +24,7 @@ public class TrackerService extends Service {
     public static final String CH_ALERT = "mhrs_alert";
     public static final int NOTIF_STATUS_ID = 1001;
     public static final int NOTIF_ALERT_ID = 2001;
+    public static final int NOTIF_MATCH_ID = 2500;
 
     public static final String ACTION_START = "dev.rasne.mhrstakipci.START";
     public static final String ACTION_STOP = "dev.rasne.mhrstakipci.STOP";
@@ -49,6 +50,17 @@ public class TrackerService extends Service {
         } catch (Exception ignored) {
         }
         return false;
+    }
+
+    public static void stopAlertSound() {
+        alertHandler.post(() -> {
+            try {
+                if (activeRingtone != null && activeRingtone.isPlaying()) {
+                    activeRingtone.stop();
+                }
+                activeRingtone = null;
+            } catch (Exception ignored) {}
+        });
     }
 
     private static void playAlertSound(Context ctx) {
@@ -125,6 +137,51 @@ public class TrackerService extends Service {
         nm.notify(notifId, b.build());
         if (highPriority) {
             playAlertSound(ctx);
+        }
+    }
+
+    public static void sendMatchAlert(Context ctx, String title, String body) {
+        ensureChannels(ctx);
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+
+        Intent openIntent = new Intent(ctx, MainActivity.class);
+        openIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent openPi = PendingIntent.getActivity(
+                ctx, 10, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Intent bookIntent = new Intent(ctx, TickReceiver.class).setAction(TickReceiver.ACTION_BOOK_NOW);
+        PendingIntent bookPi = PendingIntent.getBroadcast(
+                ctx, 110, bookIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Intent contIntent = new Intent(ctx, TickReceiver.class).setAction(TickReceiver.ACTION_CONTINUE_SEARCH);
+        PendingIntent contPi = PendingIntent.getBroadcast(
+                ctx, 111, contIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Notification.Builder b = new Notification.Builder(ctx, CH_ALERT)
+                .setSmallIcon(R.drawable.ic_launcher)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(new Notification.BigTextStyle().bigText(body))
+                .setCategory(Notification.CATEGORY_EVENT)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setLocalOnly(false)
+                .setAutoCancel(true)
+                .setContentIntent(openPi)
+                .addAction(new Notification.Action.Builder(null, "Randevuyu Al", bookPi).build())
+                .addAction(new Notification.Action.Builder(null, "Aramaya Devam Et", contPi).build());
+
+        nm.notify(NOTIF_MATCH_ID, b.build());
+        playAlertSound(ctx);
+    }
+
+    public static void cancelMatchAlert(Context ctx) {
+        stopAlertSound();
+        if (ctx == null) return;
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(NOTIF_MATCH_ID);
+        } catch (Exception ignored) {
         }
     }
 

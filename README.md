@@ -41,9 +41,9 @@ Firefox veya Tampermonkey kurmadan doğrudan Android uygulaması olarak kullanab
    - Yalnızca doktor favorisinde açılan **"Hekimler"** seçim penceresini, **"Alternatif Hastaneler" (`RND4003`)**, **"Semt Polikliniği / Ek Bina" (`RND4002`)** bilgi pencerelerini ve *"bulunamamıştır" (`RND4023`)* penceresini script kendisi geçer/kapatır.
 2. **Tarih Aralığı:** Randevu aradığın başlangıç–bitiş tarihini seç (**Yarına kadar**, **3 gün**, **5 gün**, **7 gün** kısayolları var).
 3. **Otomatik al (deneysel / test aşamasında):**
-   - **Kapalıyken (varsayılan):** Sadece bildirim + sesli alarm verir.
-   - **Açıkken:** Uygun boşluk bulduğunda `Bekle (sn)` (`0–15 sn`, varsayılan `3 sn`) kadar bekleyip randevuyu almayı dener *(deneysel özellik — sonucu MHRS'de "Randevularım"dan kontrol et)*.
-   - Randevu o saniyede başkası tarafından kapılıp uzak tarihe düşerse takip durmaz, otomatik devam eder; *"mevcut randevunuzu iptal edip almak istiyor musunuz?"* sorusu çıkarsa eski randevunu silmemek için durup sesli uyarı verir.
+   - **Kapalıyken (varsayılan):** Gerçek müsait tarih/saat doğrulandığında hastane adı, tarih ve saat bilgisiyle bildirim + uyarı verir (Sessiz / Rahatsız Etme modunda yalnızca titreşimle). Android bildirimindeki **Randevuyu Al** veya **Aramaya Devam Et** butonlarıyla uygulamayı açmadan karar verebilirsin; 3 dk içinde işlem yapılmazsa aramaya otomatik devam eder.
+   - **Açıkken:** Uygun boşluk bulduğunda **Gelişmiş Ayarlar**'daki bekleme süresi (`0–15 sn`, varsayılan `3 sn`) kadar bekleyip mavi müsait saati ve `Randevu Onayla` adımını dener *(deneysel özellik — sonucu MHRS'de "Randevularım"dan kontrol et)*.
+   - `RNDEAH` bilgilendirmesini otomatik geçer; randevu kapılırsa (`RND3029` veya uzak tarihe düşme) otomatik devam eder; mevcut/çakışan randevu (`RND5003` / iptal sorusu) çıkarsa eski randevunu korumak için durup elle onay ister.
 4. **Gelişmiş Ayarlar (isteğe bağlı, açılır-kapanır):**
    - **Randevu saati:** Sadece belirli saat aralığındaki randevuları filtreler.
    - **Zamanlayıcı (Baş./Bit.):** Belirlenen saat aralığında (`19:00–09:00` kısayolu var) 30 dk önce hatırlatma bildirimi gönderir, başlangıç saatinde otomatik başlatır (zaten açıksa ellemez) ve bitiş saatinde otomatik durdurur. Elle başlat/durdur her zaman bağımsız çalışır. *(Android uygulamada zamanlayıcının tetiklenmesi için uygulamanın arka planda açık kalması gerekir.)*
