@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.5.4
+// @version      0.5.5
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -957,10 +957,11 @@
         let lastMut = Date.now();
         const obs = new MutationObserver(() => { lastMut = Date.now(); });
         obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+        const step = Math.min(300, Math.max(80, Math.floor(quietMs / 2)));
         const end = Date.now() + maxMs;
         try {
           while (Date.now() < end) {
-            await sleep(400);
+            await sleep(step);
             if (Date.now() - lastMut >= quietMs) break;
           }
         } finally {
@@ -978,9 +979,9 @@
     });
   }
 
-  async function waitFor(fn, ms) {
+  async function waitFor(fn, ms, stepMs = 250) {
     const end = Date.now() + ms;
-    while (Date.now() < end) { const r = fn(); if (r) return r; await sleep(250); }
+    while (Date.now() < end) { const r = fn(); if (r) return r; await sleep(stepMs); }
     return null;
   }
 
@@ -1634,10 +1635,10 @@
     if (el.scrollIntoView) el.scrollIntoView({ block: 'center' });
     el.style.outline = '3px solid #e11';
     cancelBook = false;
-    await humanPause(650, 1700);
+    await humanPause(skipCount === 0 ? 150 : 350, skipCount === 0 ? 380 : 850);
     el.click();
-    await waitFor(() => findHourGroups().length > 0 || findDialogConfirm(), 6000);
-    await settle(600, 3500);
+    await waitFor(() => findHourGroups().length > 0 || findDialogConfirm(), 6000, 120);
+    await settle(200, 1200);
     if (cancelBook) { log('Otomatik alma iptal edildi.'); return 'otomatik alma iptal edildi'; }
 
     // Güvenlik: MHRS randevu kapılınca uzak bir tarihe (ör. 21.12) düşmüş olabilir; ekrandaki tarihi doğrula.
@@ -1680,19 +1681,19 @@
           const item = g.closest ? g.closest('.ant-collapse-item') : null;
           if (g.scrollIntoView) g.scrollIntoView({ block: 'center' });
           if (!item || !item.classList.contains('ant-collapse-item-active')) {
-            await humanPause(650, 1850);
+            await humanPause(150, 380);
             g.click();
-            await sleep(250);
+            await sleep(160);
             if (item && !item.classList.contains('ant-collapse-item-active')) {
               clickWithFallback(g);
-              await sleep(200);
+              await sleep(150);
             }
             if (item && !item.classList.contains('ant-collapse-item-active')) {
               const inner = g.querySelector('.ant-collapse-expand-icon, [role="img"], svg, span') || g;
               clickWithFallback(inner);
             }
           }
-          pickedSlot = await waitFor(() => findAvailableMinuteSlot(g, groups, rejectedTimes), 3500);
+          pickedSlot = await waitFor(() => findAvailableMinuteSlot(g, groups, rejectedTimes), 3500, 120);
           if (pickedSlot) break;
           collectGroupTimes(g, groups).forEach((t) => { if (!seenInGroups.includes(t)) seenInGroups.push(t); });
         }
@@ -1800,9 +1801,9 @@
     if (pickedSlot) {
       log('Saat seçildi: ' + pickedTime);
       if (pickedSlot.scrollIntoView) pickedSlot.scrollIntoView({ block: 'center' });
-      await humanPause(350, 950);
+      await humanPause(80, 220);
       pickedSlot.click();
-      await sleep(300);
+      await sleep(220);
       // Bazı mobil WebView durumlarında .click() React dinleyicisini tetiklemezse yedek MouseEvent gönder.
       if (!findDialogConfirm() && !findBookingInfoModal() && pickedSlot.isConnected) {
         pickedSlot.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
@@ -1810,12 +1811,12 @@
     }
 
     // Saat seçimi sonrası RNDEAH ("eğitim ve araştırma hastanesi") veya RND3029 ("randevu bilgilerine ulaşılamamıştır") penceresini bekle.
-    await waitFor(() => findDialogConfirm() || findBookingInfoModal() || findSlotGoneModal(), 6000);
+    await waitFor(() => findDialogConfirm() || findBookingInfoModal() || findSlotGoneModal(), 6000, 120);
     if (cancelBook) { log('Otomatik alma iptal edildi.'); return 'otomatik alma iptal edildi'; }
     const goneModal = findSlotGoneModal();
     if (goneModal) {
       if (goneModal.okBtn) goneModal.okBtn.click();
-      await settle(400, 2000);
+      await settle(300, 1500);
       log('Bu randevu başkası tarafından kapılmış; takibe devam ediliyor.');
       if (fromActionBook) notify('MHRS: Randevu kapılmış', `${matchBody}\nBaşkası tarafından alınmış; aramaya devam ediliyor.`, { priority: 'default', tags: 'repeat' });
       return '__RESUME__';
@@ -1823,12 +1824,12 @@
     const infoModal = findBookingInfoModal();
     if (infoModal && infoModal.okBtn) {
       log('Hastane bilgilendirme penceresi geçildi.');
-      await humanPause(400, 1000);
+      await humanPause(100, 240);
       infoModal.okBtn.click();
-      await settle(400, 2500);
+      await settle(150, 900);
     }
 
-    const confirmBtn = await waitFor(findDialogConfirm, 6000);
+    const confirmBtn = await waitFor(findDialogConfirm, 6000, 120);
     if (cancelBook) { log('Otomatik alma iptal edildi.'); return 'otomatik alma iptal edildi'; }
     if (confirmBtn === 'EXISTING_APPT') {
       log('Mevcut randevu iptal onayı istendi; MHRS’de elle onayla.');
@@ -1846,11 +1847,11 @@
       return 'elle onay gerekli';
     }
     if (confirmBtn.scrollIntoView) confirmBtn.scrollIntoView({ block: 'center' });
-    await humanPause(350, 950);
+    await humanPause(80, 220);
     setStatus('onaylanıyor…');
     log('Onay butonuna tıklanıyor: ' + labelOf(confirmBtn));
     confirmBtn.click();
-    await sleep(400);
+    await sleep(300);
     if (confirmBtn.isConnected && isVisible(confirmBtn) && findDialogConfirm() === confirmBtn) {
       confirmBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     }
@@ -2020,16 +2021,16 @@
         btn.click();
         bumpDailyCount();
         const hasOutcome = () => !!(findDoctorModalItem() || findNoResultModal() || findAltHospitalModal() || findRateLimitModal() || findTempErrorModal() || extractSlots(stripAltHospitalText(document.body ? document.body.innerText || '' : '')).length);
-        await waitFor(() => !isLoadingSpinnerVisible() && hasOutcome(), 12000);
-        await settle();
+        await waitFor(() => !isLoadingSpinnerVisible() && hasOutcome(), 12000, 150);
+        await settle(350, 1800);
         if (!cfg.running) return;
         const docItem = findDoctorModalItem();
         if (docItem) {
           log(`${prefix}Hekimler penceresinde kart seçildi.`);
-          await humanPause(650, 1650);
+          await humanPause(250, 650);
           docItem.click();
-          await waitFor(() => !isLoadingSpinnerVisible() && !findDoctorModalItem() && (findNoResultModal() || findAltHospitalModal() || findRateLimitModal() || findTempErrorModal() || extractSlots(stripAltHospitalText(document.body ? document.body.innerText || '' : '')).length > 0), 12000);
-          await settle();
+          await waitFor(() => !isLoadingSpinnerVisible() && !findDoctorModalItem() && (findNoResultModal() || findAltHospitalModal() || findRateLimitModal() || findTempErrorModal() || extractSlots(stripAltHospitalText(document.body ? document.body.innerText || '' : '')).length > 0), 12000, 150);
+          await settle(350, 1800);
           if (!cfg.running) return;
         }
       }
