@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.5.3
+// @version      0.5.4
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -496,6 +496,9 @@
       #go:hover:not(:disabled){background:#115e59}
       #go.stop{background:#dc2626}
       #go.stop:hover:not(:disabled){background:#b91c1c}
+      #skipWait{width:100%;padding:7px 10px;border:1px solid #99f6e4;border-radius:8px;background:#f0fdfa;color:#0f766e;font-weight:600}
+      #skipWait:hover:not(:disabled){background:#ccfbf1}
+      .box.dark #skipWait{background:#134e4a;border-color:#0d9488;color:#99f6e4}
       #cancel{width:100%;padding:7px 10px;border:none;border-radius:8px;background:#f59e0b;color:#fff;font-weight:600}
       #matchBar{display:grid;grid-template-columns:1fr 1fr;gap:6px}
       #bookNowBtn{padding:8px 10px;border:none;border-radius:8px;background:#0f766e;color:#fff;font-weight:600}
@@ -585,6 +588,7 @@
         </details>
         <p id="err" role="alert" hidden></p>
         <button id="go" type="button">▶ Takibi Başlat</button>
+        <button id="skipWait" type="button" hidden>⏭ Şimdi Kontrol Et</button>
         <button id="cancel" type="button" hidden>Otomatik almayı iptal et</button>
         <div id="matchBar" hidden><button id="bookNowBtn" type="button">✓ Randevuyu Al</button><button id="contSearchBtn" type="button">↻ Aramaya Devam</button></div>
         <details class="card logbox">
@@ -707,6 +711,8 @@
     $('testNtfy').disabled = !cfg.ntfyTopic;
     $('go').textContent = cfg.running ? '■ Takibi Durdur' : '▶ Takibi Başlat';
     $('go').classList.toggle('stop', cfg.running);
+    $('skipWait').hidden = !cfg.running;
+    $('skipWait').disabled = !cfg.running || busy || cooldownUntil > Date.now() || dq.reached;
     $('dot').classList.toggle('on', cfg.running);
     $('box').classList.toggle('on', cfg.running);
     const advTags = [];
@@ -1505,17 +1511,21 @@
     return ((el && el.innerText) || '').replace(/^[>›▾⌄v\s]+/, '').trim();
   }
 
+  function parseHourGroupHH(el) {
+    const t = extractMinuteTime(cleanHourText(el));
+    return t ? t.slice(0, 2) : '';
+  }
+
   // "Randevu Al" ekranındaki saat grubu başlıklarını (> 08:00, > 09:00 ...) bulur.
   function findHourGroups() {
     const collapseHeaders = [...document.querySelectorAll('.ant-collapse-header')].filter((el) => {
-      if (!isVisible(el) || isDisabledEl(el) || el.closest('#mhrs-takipci-host, header, nav')) return false;
-      return TIME_ONLY_RE.test(cleanHourText(el));
+      if (!isVisible(el) || isDisabledEl(el) || el.closest('#mhrs-takipci-host, header, nav, .ant-collapse-item-disabled')) return false;
+      return !!parseHourGroupHH(el);
     });
     if (collapseHeaders.length) return collapseHeaders;
     const raw = [...document.querySelectorAll('[role="button"], button, div')].filter((el) => {
-      if (!isVisible(el) || isDisabledEl(el) || el.closest('#mhrs-takipci-host, header, nav')) return false;
-      const t = cleanHourText(el);
-      return TIME_ONLY_RE.test(t) && (el.matches('[role="button"],button') || el.querySelector('.anticon-right, .anticon-down, svg'));
+      if (!isVisible(el) || isDisabledEl(el) || el.closest('#mhrs-takipci-host, header, nav, .ant-collapse-item-disabled')) return false;
+      return !!parseHourGroupHH(el) && (el.matches('[role="button"],button') || el.querySelector('.anticon-right, .anticon-down, svg'));
     });
     return raw.filter((el) => !raw.some((other) => other !== el && other.contains(el)));
   }
@@ -1646,9 +1656,8 @@
     // Kullanıcı "Aramaya Devam Et" derse bu hekimdeki diğer uygun saatleri kontrol etmeye devam eder; kalmazsa sıradaki hekime geçer.
     const groups = findHourGroups();
     const matchingGroups = groups.filter((g) => {
-      const m = TIME_ONLY_RE.exec(cleanHourText(g));
-      if (!m) return false;
-      const hh = pad(+m[1]);
+      const hh = parseHourGroupHH(g);
+      if (!hh) return false;
       if (cfg.timeFrom && hh < cfg.timeFrom.slice(0, 2)) return false;
       if (cfg.timeTo && hh > cfg.timeTo.slice(0, 2)) return false;
       return true;
@@ -1675,10 +1684,12 @@
             g.click();
             await sleep(250);
             if (item && !item.classList.contains('ant-collapse-item-active')) {
+              clickWithFallback(g);
+              await sleep(200);
+            }
+            if (item && !item.classList.contains('ant-collapse-item-active')) {
               const inner = g.querySelector('.ant-collapse-expand-icon, [role="img"], svg, span') || g;
-              ['pointerdown', 'mousedown', 'mouseup', 'click'].forEach((ev) => {
-                inner.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true }));
-              });
+              clickWithFallback(inner);
             }
           }
           pickedSlot = await waitFor(() => findAvailableMinuteSlot(g, groups, rejectedTimes), 3500);
@@ -2075,7 +2086,14 @@
         return schedule(false, sum);
       }
       const slots = extractSlots(scopeText);
-      const matches = filterSlots(slots, cfg.from || todayISO(), cfg.to, cfg.timeFrom, cfg.timeTo);
+      let matches = filterSlots(slots, cfg.from || todayISO(), cfg.to, cfg.timeFrom, cfg.timeTo);
+      if (!matches.length && (cfg.timeFrom || cfg.timeTo)) {
+        // Doktor listesinde "En Erken Tarih" ör. 15:00 görünürken içeride 15:45 boşluğu olabileceği için tarih eşleşen kartı da saat kontrolüne al.
+        const dateOnly = filterSlots(slots, cfg.from || todayISO(), cfg.to);
+        if (dateOnly.length && findSlotClickable(scope, dateOnly[0])) {
+          matches = dateOnly.map((s) => ({ iso: s.iso, time: '' }));
+        }
+      }
       backoff = 1;
       if (!matches.length) {
         log(`${prefix}` + (slots.length ? `Aralıkta yok (en yakın görülen: ${fmt(slots[0])}).` : 'Sayfada hiç tarih görünmedi (randevu yok ya da alan yanlış).'));
@@ -2258,6 +2276,22 @@
     log(`Profil silindi: ${name}.`);
   });
   $('cancel').addEventListener('click', () => { cancelBook = true; });
+  $('skipWait').addEventListener('click', () => {
+    if (!cfg.running || busy) return;
+    if (cooldownUntil > Date.now()) {
+      log('Kısıtlama dinlenmesi sürerken elle atlama kapalı (hesabını korumak için).');
+      return;
+    }
+    const dq = dailyQuotaState(cfg.dailyCount, cfg.dailyDate, cfg.dailyLimit);
+    if (dq.reached) {
+      log('Günlük kontrol limiti doldu.');
+      return;
+    }
+    clearTimeout(timer);
+    nextAt = Date.now();
+    log('Bekleme elle atlandı; şimdi kontrol ediliyor…');
+    cycle();
+  });
   $('bookNowBtn').addEventListener('click', () => { if (awaitingMatchDecision) pendingMatchDecision = 'book'; });
   $('contSearchBtn').addEventListener('click', () => { if (awaitingMatchDecision) pendingMatchDecision = 'continue'; });
   $('tg').addEventListener('click', (e) => { e.stopPropagation(); setCollapsed(!$('bd').hidden); });
@@ -2366,6 +2400,7 @@
     }
     const now = Date.now();
     if (busy) {
+      $('skipWait').disabled = true;
       if (!awaitingMatchDecision && busySince > 0 && now - busySince > 90000) {
         busy = false;
         busySince = 0;
@@ -2374,6 +2409,7 @@
       }
       return;
     }
+    $('skipWait').disabled = cooldownUntil > now || dailyQuotaState(cfg.dailyCount, cfg.dailyDate, cfg.dailyLimit).reached;
     if (cooldownUntil > now) {
       setStatus(`⏸ ${Math.max(1, Math.ceil((cooldownUntil - now) / 60000))} dk`);
     } else {
