@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.5.5
+// @version      0.5.6
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -312,11 +312,38 @@
     return cleanFb;
   }
 
-  function formatMatchNotification({ hospital = '', date = '', time = '', fallback = '' } = {}) {
+  function parseExcludeTerms(raw) {
+    if (typeof raw !== 'string') return [];
+    const seen = new Set();
+    const out = [];
+    for (const part of raw.split(/[,;\r\n]+/)) {
+      const t = part.replace(/\s+/g, ' ').trim().toLocaleLowerCase('tr');
+      if (t.length < 2 || seen.has(t)) continue;
+      seen.add(t);
+      out.push(t);
+      if (out.length >= 20) break;
+    }
+    return out;
+  }
+
+  function matchesExcludeTerms(text, terms) {
+    if (!text || !Array.isArray(terms) || !terms.length) return false;
+    const low = String(text).toLocaleLowerCase('tr');
+    return terms.some((t) => t && low.includes(t));
+  }
+
+  function extractDoctorName(text) {
+    if (typeof text !== 'string' || !text.trim()) return '';
+    const m = /hekim\s*:\s*([^\r\n]{3,60})/i.exec(text);
+    if (!m) return '';
+    return m[1].replace(/[★☆]+/g, '').replace(/\s+/g, ' ').trim();
+  }
+
+  function formatMatchNotification({ hospital = '', doctor = '', date = '', time = '', fallback = '' } = {}) {
     const dt = [date, time].filter(Boolean).join(' · ');
-    const h = (hospital || '').trim();
-    if (h && dt) return `${h}\n${dt}`;
-    return h || dt || fallback || '';
+    const head = [(hospital || '').trim(), (doctor || '').trim()].filter(Boolean).join(' · ');
+    if (head && dt) return `${head}\n${dt}`;
+    return head || dt || fallback || '';
   }
 
   function isFavoritesLinkText(raw) {
@@ -330,14 +357,56 @@
     return raw.replace(/\s+/g, ' ').trim().toLocaleLowerCase('tr') === 'menü';
   }
 
+  // MHRS "Randevu Kriterleri" filtresi için seçili tarih ve saat aralığına karşılık gelen zaman dilimlerini hesaplar.
+  function computeMhrsFilterBuckets(fromISO = '', toISO = '', timeFrom = '', timeTo = '') {
+    if (!timeFrom && !timeTo) return [];
+    const tf = timeFrom || '00:00';
+    const tt = timeTo || '23:59';
+    let hasWeekday = false;
+    let hasWeekend = false;
+    if (fromISO) {
+      const start = new Date(fromISO + 'T12:00:00');
+      const end = new Date((toISO || fromISO) + 'T12:00:00');
+      if (!Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime()) && end >= start) {
+        const cur = new Date(start.getTime());
+        for (let i = 0; i < 14 && cur <= end; i++, cur.setDate(cur.getDate() + 1)) {
+          const day = cur.getDay();
+          if (day === 0 || day === 6) hasWeekend = true;
+          else hasWeekday = true;
+        }
+      }
+    }
+    if (!hasWeekday && !hasWeekend) { hasWeekday = true; hasWeekend = true; }
+    const buckets = [];
+    if (hasWeekday) {
+      if (tf < '08:30' && tt > '00:00') buckets.push('wd_early');     // 00:00 Sonrası - 08:30 Öncesi
+      if (tf < '12:00' && tt > '08:30') buckets.push('wd_morning');   // 08:30-12:00
+      if (tf < '17:30' && tt > '12:00') buckets.push('wd_afternoon'); // 12:00-17:30
+      if (tf <= '23:59' && tt > '17:30') buckets.push('wd_evening');  // 17:30 Sonrası - 23:59 Öncesi
+    }
+    if (hasWeekend) buckets.push('weekend');                          // Hafta Sonu (Cumartesi-Pazar)
+    return buckets;
+  }
+
+  function matchMhrsFilterBucket(labelText) {
+    const low = (labelText || '').replace(/\s+/g, ' ').trim().toLocaleLowerCase('tr');
+    if (!low) return '';
+    if (low.includes('hafta sonu') || low.includes('cumartesi')) return 'weekend';
+    if (low.includes('00:00') && low.includes('08:30')) return 'wd_early';
+    if (low.includes('08:30') && low.includes('12:00')) return 'wd_morning';
+    if (low.includes('12:00') && low.includes('17:30')) return 'wd_afternoon';
+    if (low.includes('17:30') && low.includes('23:59')) return 'wd_evening';
+    return '';
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, formatMatchNotification, isFavoritesLinkText, isMenuBtnText };
+    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, extractDoctorName, parseExcludeTerms, matchesExcludeTerms, formatMatchNotification, isFavoritesLinkText, isMenuBtnText, computeMhrsFilterBuckets, matchMhrsFilterBucket };
     return;
   }
 
   /* ================= Ayarlar & durum ================= */
 
-  const DEFAULTS = { from: '', to: '', relDays: 0, timeFrom: '', timeTo: '', workFrom: '', workTo: '', lastWorkWarn: '', lastWorkStart: '', lastWorkStop: '', minSec: 60, maxSec: 120, dailyLimit: 200, dailyCount: 0, dailyDate: '', favMode: true, favUrl: '', autoBook: false, bookDelaySec: 3, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], profiles: [], activeProfile: '', ntfyTopic: '', running: false };
+  const DEFAULTS = { from: '', to: '', relDays: 0, timeFrom: '', timeTo: '', workFrom: '', workTo: '', lastWorkWarn: '', lastWorkStart: '', lastWorkStop: '', minSec: 60, maxSec: 120, dailyLimit: 200, dailyCount: 0, dailyDate: '', favMode: true, favUrl: '', excludeTerms: '', autoBook: false, bookDelaySec: 3, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], profiles: [], activeProfile: '', ntfyTopic: '', running: false };
   function normalizeCfg(raw) {
     const c = Object.assign({}, DEFAULTS, raw && typeof raw === 'object' ? raw : {});
     c.minSec = Math.max(30, Number(c.minSec) || DEFAULTS.minSec);
@@ -347,6 +416,7 @@
     c.dailyDate = typeof c.dailyDate === 'string' ? c.dailyDate : '';
     c.favMode = c.favMode !== false;
     c.favUrl = typeof c.favUrl === 'string' && /^https:\/\/(?:[^/]+\.)?mhrs\.gov\.tr\//i.test(c.favUrl) ? c.favUrl : '';
+    c.excludeTerms = typeof c.excludeTerms === 'string' ? c.excludeTerms.trim().slice(0, 200) : '';
     c.autoBook = !!c.autoBook;
     c.bookDelaySec = Number.isFinite(Number(c.bookDelaySec)) ? Math.max(0, Math.min(15, Math.round(Number(c.bookDelaySec)))) : DEFAULTS.bookDelaySec;
     c.running = !!c.running;
@@ -386,6 +456,7 @@
         relDays: Number.isFinite(Number(p.relDays)) ? Math.max(0, Math.min(30, Math.round(Number(p.relDays)))) : 0,
         timeFrom: typeof p.timeFrom === 'string' ? p.timeFrom : '',
         timeTo: typeof p.timeTo === 'string' ? p.timeTo : '',
+        excludeTerms: typeof p.excludeTerms === 'string' ? p.excludeTerms.trim().slice(0, 200) : '',
         scopeSel: typeof p.scopeSel === 'string' ? p.scopeSel : '',
         autoBook: !!p.autoBook,
         bookDelaySec: Number.isFinite(Number(p.bookDelaySec)) ? Math.max(0, Math.min(15, Math.round(Number(p.bookDelaySec)))) : DEFAULTS.bookDelaySec,
@@ -582,6 +653,7 @@
             <div class="row between"><small>Günlük limit (0=yok)</small><span class="row"><small id="dailyInfo"></small><input type="number" id="dailyLimit" min="0" max="2000"></span></div>
             <div class="row between"><small>Otomatik alma bekleme (sn)</small><input type="number" id="bookDelay" min="0" max="15"></div>
             <div class="row between"><button id="pickScope" type="button">Sonuç alanı seç</button><span class="row"><small id="scopeInfo"></small><button id="clrScope" class="clr" type="button" aria-label="Sonuç alanını sıfırla" hidden>×</button></span></div>
+            <div class="row"><label class="grow"><small>Hariç tut</small> <input type="text" id="excludeTerms" placeholder="ör. Şile, Sultanbeyli" autocomplete="off" spellcheck="false"></label></div>
             <div class="row"><label class="grow"><small>ntfy</small> <input type="text" id="ntfy" placeholder="ör. mhrs-gizli-8x4k" autocomplete="off" spellcheck="false"></label><button id="testNtfy" type="button">Test</button></div>
             <div class="row between"><small>Önerilen: 60–120 sn · 200/gün</small><button id="resetAdv" class="clr" type="button">Varsayılana döndür</button></div>
           </div>
@@ -709,6 +781,7 @@
     $('delProf').hidden = !cfg.activeProfile;
     $('ntfy').value = cfg.ntfyTopic;
     $('testNtfy').disabled = !cfg.ntfyTopic;
+    $('excludeTerms').value = cfg.excludeTerms;
     $('go').textContent = cfg.running ? '■ Takibi Durdur' : '▶ Takibi Başlat';
     $('go').classList.toggle('stop', cfg.running);
     $('skipWait').hidden = !cfg.running;
@@ -719,6 +792,8 @@
     if (cfg.timeFrom || cfg.timeTo) advTags.push(`${cfg.timeFrom || '00:00'}–${cfg.timeTo || '23:59'}`);
     if (cfg.workFrom && cfg.workTo && cfg.workFrom !== cfg.workTo) advTags.push(`⏰${cfg.workFrom}–${cfg.workTo}`);
     if (cfg.dailyLimit > 0) advTags.push(`${dq.used}/${cfg.dailyLimit}`);
+    const exclCount = parseExcludeTerms(cfg.excludeTerms).length;
+    if (exclCount > 0) advTags.push(`hariç:${exclCount}`);
     if (cfg.ntfyTopic) advTags.push('ntfy');
     $('advSum').textContent = advTags.length ? `Gelişmiş · ${advTags.join(' · ')}` : 'Gelişmiş Ayarlar';
     validateRange();
@@ -1022,8 +1097,9 @@
     return null;
   }
 
-  // Eşleşen tarihin tıklanabilir "Randevu Al/Seç" elemanlarını bulur (skipCount ile 2./3. doktor kartına geçebilir).
+  // Eşleşen tarihin tıklanabilir "Randevu Al/Seç" elemanlarını bulur (hariç tutulan hastane/ilçe kartlarını atlar; skipCount ile sıradaki doktora geçer).
   function findSlotClickable(scope, slot, skipCount = 0) {
+    const exclTerms = parseExcludeTerms(cfg.excludeTerms);
     const hits = [];
     for (const el of scope.querySelectorAll('*')) {
       if (!isVisible(el) || el.closest('#mhrs-takipci-host')) continue;
@@ -1037,6 +1113,10 @@
     const targets = [];
     const seen = new Set();
     for (const leaf of leaves) {
+      if (exclTerms.length) {
+        const card = leaf.closest && leaf.closest('.ant-list-item, .ant-card, tr, li');
+        if (card && matchesExcludeTerms(card.innerText || '', exclTerms)) continue;
+      }
       let node = leaf;
       let chosen = leaf;
       for (let i = 0; node && i < 6; i++, node = node.parentElement) {
@@ -1144,6 +1224,75 @@
       if (deepest) return deepest;
     }
     return null;
+  }
+
+  // MHRS sonuç listesindeki "Randevu Kriterleri" filtresini seçili saat/tarih aralığına göre uygular (genel aramalarda hız kazandırır).
+  function findMhrsFilterButton() {
+    const icon = [...document.querySelectorAll('.anticon-filter, [data-icon="filter"]')].find(
+      (el) => isOnScreenVisible(el) && !el.closest('#mhrs-takipci-host, header, nav')
+    );
+    if (icon) {
+      const t = icon.closest(CLICKABLE) || icon.parentElement || icon;
+      if (isOnScreenVisible(t)) return t;
+    }
+    return [...document.querySelectorAll(CLICKABLE)].find((b) => {
+      if (!isOnScreenVisible(b) || b.closest('#mhrs-takipci-host, header, nav')) return false;
+      return /^(arama\s*)?filtre(le|leme)?$|^randevu\s*kriterleri$/i.test(labelOf(b));
+    }) || null;
+  }
+
+  function findMhrsFilterModal() {
+    for (const d of document.querySelectorAll(DIALOG_SEL)) {
+      if (!isVisible(d)) continue;
+      const t = (d.innerText || '').toLocaleLowerCase('tr');
+      if (t.includes('randevu kriterleri') && t.includes('seçimi uygula')) return d;
+    }
+    return null;
+  }
+
+  async function applyMhrsTimeFilterIfAvailable() {
+    if (!cfg.timeFrom && !cfg.timeTo) return false;
+    const want = new Set(computeMhrsFilterBuckets(cfg.from || todayISO(), cfg.to, cfg.timeFrom, cfg.timeTo));
+    if (!want.size || want.size >= 5) return false; // tüm dilimler seçiliyse filtrelemeye gerek yok
+    const filterBtn = findMhrsFilterButton();
+    if (!filterBtn) return false;
+    await humanPause(200, 500);
+    filterBtn.click();
+    const modal = await waitFor(findMhrsFilterModal, 2500, 120);
+    if (!modal) return false;
+    let changed = false;
+    const inputs = [...modal.querySelectorAll('input[type="checkbox"]')];
+    for (const inp of inputs) {
+      const lbl = inp.closest('label') || inp.parentElement;
+      const bucket = matchMhrsFilterBucket(lbl ? lbl.innerText || '' : '');
+      if (!bucket) continue;
+      const shouldCheck = want.has(bucket);
+      if (!!inp.checked !== shouldCheck) {
+        await humanPause(90, 220);
+        (lbl || inp).click();
+        changed = true;
+      }
+    }
+    if (changed) {
+      const applyBtn = [...modal.querySelectorAll(CLICKABLE)].find(
+        (b) => isVisible(b) && /^seçimi\s*uygula$/i.test(labelOf(b))
+      );
+      if (applyBtn) {
+        await humanPause(150, 350);
+        applyBtn.click();
+        await waitFor(() => !findMhrsFilterModal() && !isLoadingSpinnerVisible(), 8000, 150);
+        await settle(300, 1800);
+        log(`MHRS saat filtresi uygulandı (${cfg.timeFrom || '00:00'}–${cfg.timeTo || '23:59'}).`);
+        return true;
+      }
+    }
+    // Değişiklik gerekmediyse veya Uygula bulunamadıysa pencereyi kapat
+    const closeBtn = modal.querySelector('.ant-modal-close, button[aria-label*="close" i], button[aria-label*="kapat" i]');
+    if (closeBtn && isVisible(closeBtn)) {
+      closeBtn.click();
+      await settle(200, 1000);
+    }
+    return false;
   }
 
   // Sonuç ekranından Favoriler / arama ekranına dönmek için MHRS geri okunu bulur.
@@ -1652,10 +1801,20 @@
     const pageHospital = (cardHospital && cardHospital !== fallbackHospital)
       ? cardHospital
       : extractHospitalName(pageText, cardHospital);
+    const pageDoctor = extractDoctorName(pageText);
+    const exclTerms = parseExcludeTerms(cfg.excludeTerms);
+    if (exclTerms.length && matchesExcludeTerms(`${pageHospital} ${pageDoctor}`, exclTerms)) {
+      log(`Hariç tutulan kurum/hekim atlandı (${pageHospital || pageDoctor}); devam ediliyor.`);
+      return '__RESUME__';
+    }
 
     // Saat grubu akordiyonu (> 08:00, > 09:00 ...) varsa uygun saati aç ve dakika slotunu doğrula.
     // Kullanıcı "Aramaya Devam Et" derse bu hekimdeki diğer uygun saatleri kontrol etmeye devam eder; kalmazsa sıradaki hekime geçer.
     const groups = findHourGroups();
+    if (!groups.length && !findDialogConfirm()) {
+      log('Hekim ekranında müsait saat grubu görünmedi; devam ediliyor.');
+      return '__RESUME__';
+    }
     const matchingGroups = groups.filter((g) => {
       const hh = parseHourGroupHH(g);
       if (!hh) return false;
@@ -1709,11 +1868,12 @@
         }
       }
 
-      // Gerçek müsait tarih + saat + hastane doğrulandı; şimdi bildirim + alarm ver.
+      // Gerçek müsait tarih + saat + hastane + hekim doğrulandı; şimdi bildirim + alarm ver.
       pickedTime = pickedSlot ? (extractMinuteTime(labelOf(pickedSlot)) || labelOf(pickedSlot)) : (slot.time || '');
       const dateStr = fmt({ iso: slot.iso, time: '' });
       matchBody = formatMatchNotification({
         hospital: pageHospital,
+        doctor: pageDoctor,
         date: dateStr,
         time: pickedTime,
         fallback: detail || fmt(slot),
@@ -1882,6 +2042,14 @@
     const list = matches.slice(0, 5).map(fmt).join(', ');
     const detail = targetName ? `${targetName}: ${list}` : list;
     clearTimeout(timer);
+    if (parseExcludeTerms(cfg.excludeTerms).length && !findSlotClickable(scope, matches[0])) {
+      log('Eşleşen kartlar hariç tutulan kurum/hekimlere ait; devam ediliyor.');
+      await returnToSearchScreen();
+      const sum = `Son kontrol: ${fmtHM(Date.now())} · hariç tutulanlar atlandı`;
+      setStatus(sum);
+      schedule(false, sum);
+      return;
+    }
     const needsHourCheck = !!(cfg.autoBook || ((cfg.timeFrom || cfg.timeTo) && !matches[0].time) || findSlotClickable(scope, matches[0]));
     if (needsHourCheck) {
       log(`Tarih eşleşti (${detail}); saat/müsaitlik doğrulanıyor…`);
@@ -2075,6 +2243,24 @@
         await settle(600, 3500);
         if (!cfg.running) return;
       }
+      if (cfg.timeFrom || cfg.timeTo) {
+        await applyMhrsTimeFilterIfAvailable();
+        if (!cfg.running) return;
+        const postFilterNoRes = findNoResultModal();
+        if (postFilterNoRes) {
+          if (postFilterNoRes.okBtn) {
+            postFilterNoRes.okBtn.click();
+            await settle(400, 2000);
+          }
+          await returnToSearchScreen();
+          backoff = 1;
+          advanceTarget();
+          log(`${prefix}Seçili saat filtresinde uygun randevu bulunamadı; önceki ekrana dönüldü.`);
+          const sum = `${prefix}Son kontrol: ${fmtHM(Date.now())} · uygun saat yok`;
+          setStatus(sum);
+          return schedule(false, sum);
+        }
+      }
       const scope = getScope();
       const scopeText = stripAltHospitalText(scope.innerText || '');
       if (isNoResultText(scopeText)) {
@@ -2148,16 +2334,12 @@
       return false;
     }
     cfg.ntfyTopic = parsedNtfy;
+    cfg.excludeTerms = $('excludeTerms').value.trim().slice(0, 200);
     save(); render(); syncNativeSchedule(); checkWorkSchedule();
     return true;
   };
   ['from', 'to'].forEach((id) => $(id).addEventListener('change', () => { cfg.relDays = 0; readCfg(); }));
-  ['timeFrom', 'timeTo', 'workFrom', 'workTo', 'minSec', 'maxSec', 'dailyLimit', 'favMode', 'auto', 'bookDelay', 'ntfy'].forEach((id) => $(id).addEventListener('change', readCfg));
-  $('favMode').addEventListener('change', () => {
-    if (cfg.favMode && isMhrsHomeScreen() && !busy) {
-      navigateToFavoritesIfNeeded(null, true);
-    }
-  });
+  ['timeFrom', 'timeTo', 'workFrom', 'workTo', 'minSec', 'maxSec', 'dailyLimit', 'favMode', 'auto', 'bookDelay', 'excludeTerms', 'ntfy'].forEach((id) => $(id).addEventListener('change', readCfg));
   $('wNight').addEventListener('click', () => { cfg.lastWorkStart = ''; cfg.lastWorkStop = ''; $('workFrom').value = '19:00'; $('workTo').value = '09:00'; readCfg(); log('Zamanlayıcı ayarlandı: 19:00–09:00.'); });
   $('clrWork').addEventListener('click', () => { $('workFrom').value = ''; $('workTo').value = ''; readCfg(); log('Zamanlayıcı kapatıldı.'); });
   $('resetAdv').addEventListener('click', () => {
@@ -2231,6 +2413,7 @@
     cfg.relDays = resolved.relDays;
     cfg.timeFrom = p.timeFrom || '';
     cfg.timeTo = p.timeTo || '';
+    cfg.excludeTerms = p.excludeTerms || '';
     cfg.scopeSel = p.scopeSel || '';
     cfg.autoBook = !!p.autoBook;
     cfg.bookDelaySec = p.bookDelaySec;
@@ -2252,6 +2435,7 @@
       relDays: cfg.relDays,
       timeFrom: cfg.timeFrom,
       timeTo: cfg.timeTo,
+      excludeTerms: cfg.excludeTerms,
       scopeSel: cfg.scopeSel,
       autoBook: cfg.autoBook,
       bookDelaySec: cfg.bookDelaySec,
@@ -2445,27 +2629,5 @@
       try { window.AndroidBridge.setTracking(true); } catch (e) { /* yoksay */ }
     }
     log('Sayfa yenilendi, takip devam ediyor.'); schedule(true);
-  } else if (cfg.favMode) {
-    // Uygulama/sayfa ilk açıldığında (veya giriş sonrası ana sayfaya düşüldüğünde) Favoriler ekranına otomatik geç.
-    let startupNavDone = false;
-    let startupChecks = 0;
-    const tryStartupFavNav = async () => {
-      if (startupNavDone || !cfg.favMode || cfg.running || busy) return;
-      if (isFavoritesScreen()) { startupNavDone = true; return; }
-      if (isLoginScreen()) return;
-      if (!isMhrsHomeScreen()) return;
-      if (!findHamburgerMenuBtn() && !findFavoritesLink()) return;
-      startupNavDone = true;
-      await sleep(700);
-      if (!cfg.favMode || cfg.running || busy || isFavoritesScreen() || isLoginScreen()) return;
-      const ok = await navigateToFavoritesIfNeeded(null, true);
-      if (!ok) startupNavDone = false;
-    };
-    const startupIv = setInterval(() => {
-      if (!isLoginScreen()) startupChecks++;
-      if (startupNavDone || startupChecks > 30) { clearInterval(startupIv); return; }
-      tryStartupFavNav();
-    }, 1500);
-    setTimeout(tryStartupFavNav, 1200);
   }
 })();

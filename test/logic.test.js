@@ -1,6 +1,6 @@
 // Saf mantık testleri: node test/logic.test.js
 const assert = require('node:assert/strict');
-const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, formatMatchNotification, isFavoritesLinkText, isMenuBtnText } = require('../mhrs-otomatikrandevu.user.js');
+const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, extractDoctorName, parseExcludeTerms, matchesExcludeTerms, formatMatchNotification, isFavoritesLinkText, isMenuBtnText, computeMhrsFilterBuckets, matchMhrsFilterBucket } = require('../mhrs-otomatikrandevu.user.js');
 
 // tarih biçimleri
 assert.deepEqual(extractSlots('Randevu: 12.12.2026 09:30'), [{ iso: '2026-12-12', time: '09:30' }]);
@@ -179,4 +179,20 @@ assert.equal(isFavoritesLinkText('Randevularım'), false);
 assert.equal(isMenuBtnText('MENÜ'), true);
 assert.equal(isMenuBtnText('Menü'), true);
 assert.equal(isMenuBtnText('Ana Sayfa'), false);
+// MHRS Randevu Kriterleri saat filtresi dilimleri
+assert.deepEqual(computeMhrsFilterBuckets('2026-12-11', '2026-12-11', '15:30', '22:00'), ['wd_afternoon', 'wd_evening']);
+assert.deepEqual(computeMhrsFilterBuckets('2026-12-11', '2026-12-12', '15:30', '22:00'), ['wd_afternoon', 'wd_evening', 'weekend']);
+assert.deepEqual(computeMhrsFilterBuckets('2026-12-11', '2026-12-11', '08:30', '12:00'), ['wd_morning']);
+assert.equal(matchMhrsFilterBucket('Hafta İçi (08:30-12:00)'), 'wd_morning');
+assert.equal(matchMhrsFilterBucket('Hafta İçi (12:00-17:30)'), 'wd_afternoon');
+assert.equal(matchMhrsFilterBucket('Hafta İçi (17:30 Sonrası -23:59 Öncesi)'), 'wd_evening');
+assert.equal(matchMhrsFilterBucket('Hafta içi (00:00 Sonrası- 08:30 Öncesi)'), 'wd_early');
+assert.equal(matchMhrsFilterBucket('Hafta Sonu(Cumartesi-Pazar)'), 'weekend');
+// hariç tutma listesi ve hekim adı ayıklama
+const ex = parseExcludeTerms('Şile, Sultanbeyli; şile, a');
+assert.deepEqual(ex, ['şile', 'sultanbeyli']);
+assert.equal(matchesExcludeTerms('İSTANBUL- (ANADOLU)- ŞİLE DEVLET HASTANESİ', ex), true);
+assert.equal(matchesExcludeTerms('İSTANBUL- (ANADOLU)- ATAŞEHİR AĞIZ VE DİŞ SAĞLIĞI HASTANESİ', ex), false);
+assert.equal(extractDoctorName('Randevu Al\nHekim : SERKAN KÖSE ☆\n11.12.2026'), 'SERKAN KÖSE');
+assert.equal(formatMatchNotification({ hospital: 'ATAŞEHİR ADSH', doctor: 'SERKAN KÖSE', date: '11.12.2026', time: '16:00' }), 'ATAŞEHİR ADSH · SERKAN KÖSE\n11.12.2026 · 16:00');
 console.log('Tüm testler geçti');
