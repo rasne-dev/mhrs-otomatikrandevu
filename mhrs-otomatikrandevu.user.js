@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.5.2
+// @version      0.5.3
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -337,7 +337,7 @@
 
   /* ================= Ayarlar & durum ================= */
 
-  const DEFAULTS = { from: '', to: '', relDays: 0, timeFrom: '', timeTo: '', workFrom: '', workTo: '', lastWorkWarn: '', lastWorkStart: '', lastWorkStop: '', minSec: 60, maxSec: 120, dailyLimit: 200, dailyCount: 0, dailyDate: '', favMode: true, autoBook: false, bookDelaySec: 3, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], profiles: [], activeProfile: '', ntfyTopic: '', running: false };
+  const DEFAULTS = { from: '', to: '', relDays: 0, timeFrom: '', timeTo: '', workFrom: '', workTo: '', lastWorkWarn: '', lastWorkStart: '', lastWorkStop: '', minSec: 60, maxSec: 120, dailyLimit: 200, dailyCount: 0, dailyDate: '', favMode: true, favUrl: '', autoBook: false, bookDelaySec: 3, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], profiles: [], activeProfile: '', ntfyTopic: '', running: false };
   function normalizeCfg(raw) {
     const c = Object.assign({}, DEFAULTS, raw && typeof raw === 'object' ? raw : {});
     c.minSec = Math.max(30, Number(c.minSec) || DEFAULTS.minSec);
@@ -346,6 +346,7 @@
     c.dailyCount = Math.max(0, Math.floor(Number(c.dailyCount) || 0));
     c.dailyDate = typeof c.dailyDate === 'string' ? c.dailyDate : '';
     c.favMode = c.favMode !== false;
+    c.favUrl = typeof c.favUrl === 'string' && /^https:\/\/(?:[^/]+\.)?mhrs\.gov\.tr\//i.test(c.favUrl) ? c.favUrl : '';
     c.autoBook = !!c.autoBook;
     c.bookDelaySec = Number.isFinite(Number(c.bookDelaySec)) ? Math.max(0, Math.min(15, Math.round(Number(c.bookDelaySec)))) : DEFAULTS.bookDelaySec;
     c.running = !!c.running;
@@ -1205,7 +1206,18 @@
     return (clickableParent && isOnScreenVisible(clickableParent) && !clickableParent.closest('#mhrs-takipci-host')) ? clickableParent : hit;
   }
 
+  function recordFavUrlIfHere() {
+    if (!isFavoritesScreen()) return;
+    const href = location.href || '';
+    if (/^https:\/\/(?:[^/]+\.)?mhrs\.gov\.tr\//i.test(href) && href !== cfg.favUrl) {
+      cfg.favUrl = href;
+      save();
+    }
+  }
+
   function findHamburgerMenuBtn() {
+    const vw = window.innerWidth || document.documentElement.clientWidth || 360;
+    const isHomeLink = (el) => el && el.tagName === 'A' && /^#?\/?$/.test((el.getAttribute('href') || '').trim());
     const directSel =
       'header .anticon-menu, header [data-icon="menu"], .ant-layout-header .anticon-menu, .ant-layout-header [data-icon="menu"], .anticon-menu, [data-icon="menu"], ' +
       'button[aria-label*="menü" i], button[aria-label*="menu" i], [role="button"][aria-label*="menü" i], [role="button"][aria-label*="menu" i], ' +
@@ -1213,20 +1225,25 @@
     for (const el of document.querySelectorAll(directSel)) {
       if (el.closest('#mhrs-takipci-host')) continue;
       const target = el.closest(CLICKABLE) || el.parentElement || el;
-      if (isOnScreenVisible(target) && !target.closest('#mhrs-takipci-host')) return target;
+      if (!target || target.closest('#mhrs-takipci-host') || isHomeLink(target)) continue;
+      if (isOnScreenVisible(target)) {
+        try {
+          const r = target.getBoundingClientRect();
+          if (r.top >= 0 && r.top < 150 && r.left >= vw * 0.65) return target;
+        } catch (e) { return target; }
+      }
     }
     const byText = [...document.querySelectorAll('header button, header [role="button"], header div, header span, .ant-layout-header button, .ant-layout-header [role="button"], .ant-layout-header div, .ant-layout-header span, button, a, [role="button"], div, span')].find((b) => {
-      if (!isOnScreenVisible(b) || b.closest('#mhrs-takipci-host') || b.children.length > 4) return false;
+      if (!isOnScreenVisible(b) || b.closest('#mhrs-takipci-host') || b.children.length > 4 || isHomeLink(b)) return false;
       if (!isMenuBtnText(labelOf(b))) return false;
       try {
         const r = b.getBoundingClientRect();
-        return r.top >= 0 && r.top < 160;
+        return r.top >= 0 && r.top < 160 && r.left >= vw * 0.65;
       } catch (e) { return true; }
     }) || null;
     if (byText) return byText.closest(CLICKABLE) || byText.parentElement || byText;
 
     // Yedek 1: MHRS üst çubuğunun en sağ köşesindeki menü ikonu (SVG/IMG/ikon/div).
-    const vw = window.innerWidth || document.documentElement.clientWidth || 360;
     let best = null;
     let bestRight = -1;
     const topNodes = document.querySelectorAll('header *, .ant-layout-header *, button, a, [role="button"], svg, img, i');
@@ -1236,12 +1253,12 @@
       try { r = el.getBoundingClientRect(); } catch (e) { continue; }
       if (r.top < 0 || r.top > 120 || r.bottom > 150) continue;
       if (r.width < 16 || r.width > 120 || r.height < 16 || r.height > 100) continue;
-      if (r.right < vw - 90) continue;
+      if (r.left < vw * 0.72 || r.right < vw - 90) continue;
       const cand = el.closest(CLICKABLE) || el;
-      if (!cand || cand.closest('#mhrs-takipci-host')) continue;
+      if (!cand || cand.closest('#mhrs-takipci-host') || isHomeLink(cand)) continue;
       let cr = r;
       try { cr = cand.getBoundingClientRect(); } catch (e) { /* yoksay */ }
-      if (cr.width > 140 || cr.height > 110) continue;
+      if (cr.width > 130 || cr.height > 110 || cr.left < vw * 0.68) continue;
       if (cr.right > bestRight) {
         bestRight = cr.right;
         best = cand;
@@ -1251,17 +1268,18 @@
 
     // Yedek 2: Sağ üst köşedeki (≡ MENÜ) koordinatından elementsFromPoint ile doğrudan elemanı bul.
     if (typeof document.elementsFromPoint === 'function') {
-      const xs = [vw - 26, vw - 40];
-      const ys = [28, 42, 56];
+      const xs = [vw - 24, vw - 38];
+      const ys = [28, 44, 58];
       for (const y of ys) {
         for (const x of xs) {
           const stack = document.elementsFromPoint(Math.max(0, x), y) || [];
           for (const el of stack) {
-            if (!el || el === document.body || el === document.documentElement || el.closest('#mhrs-takipci-host')) continue;
+            if (!el || el === document.body || el === document.documentElement || el.closest('#mhrs-takipci-host') || isHomeLink(el)) continue;
             let r;
             try { r = el.getBoundingClientRect(); } catch (e) { continue; }
-            if (r.width >= 16 && r.width <= 140 && r.height >= 16 && r.height <= 110 && r.right >= vw - 90) {
-              return el.closest(CLICKABLE) || el;
+            if (r.width >= 16 && r.width <= 130 && r.height >= 16 && r.height <= 110 && r.left >= vw * 0.68) {
+              const cand = el.closest(CLICKABLE) || el;
+              if (!isHomeLink(cand)) return cand;
             }
           }
         }
@@ -1298,7 +1316,26 @@
           await settle(400, 2000);
         }
       }
-      if ((target && findSearchButton(target)) || (forStartup && isFavoritesScreen())) return true;
+      if ((target && findSearchButton(target)) || (forStartup && isFavoritesScreen())) {
+        recordFavUrlIfHere();
+        return true;
+      }
+      // 1.5) Daha önce öğrenilmiş doğrulanmış Favoriler adresi varsa doğrudan hash/URL ile geç (en kararlı yol)
+      if (cfg.favUrl && cfg.favUrl !== location.href) {
+        try {
+          const targetUrl = new URL(cfg.favUrl);
+          if (targetUrl.origin === location.origin && targetUrl.hash && targetUrl.hash !== location.hash) {
+            await humanPause(500, 1200);
+            location.hash = targetUrl.hash;
+            const byUrl = await waitFor(() => !isLoadingSpinnerVisible() && (isFavoritesScreen() || (target ? !!findSearchButton(target) : !!findSearchButton())), 5000);
+            await settle(400, 2000);
+            if (byUrl || isFavoritesScreen() || (target ? findSearchButton(target) : findSearchButton())) {
+              log('Ana sayfadan Favoriler ekranına otomatik geçildi.');
+              return true;
+            }
+          }
+        } catch (e) { /* menü yoluna düş */ }
+      }
       // 2) Favorilerim bağlantısı ekrandaysa tıkla; yoksa sağ üst MENÜ'yü açıp Favorilerim'e tıkla
       let fav = findFavoritesLink();
       if (!fav) {
@@ -1308,24 +1345,32 @@
           return false;
         }
         await humanPause(700, 1700);
-        const menuTargets = [menuBtn];
-        if (menuBtn.parentElement && menuBtn.parentElement !== document.body) {
+        const menuTargets = [];
+        const addTarget = (el) => { if (el && !menuTargets.includes(el)) menuTargets.push(el); };
+        addTarget(menuBtn);
+        let p = menuBtn.parentElement;
+        for (let up = 0; p && up < 3 && p !== document.body; up++, p = p.parentElement) {
           try {
-            const pr = menuBtn.parentElement.getBoundingClientRect();
-            if (pr.width <= 150 && pr.height <= 120) menuTargets.push(menuBtn.parentElement);
-          } catch (e) { /* yoksay */ }
+            const pr = p.getBoundingClientRect();
+            if (pr.width <= 130 && pr.height <= 110) addTarget(p);
+          } catch (e) { break; }
         }
-        if (menuBtn.firstElementChild) menuTargets.push(menuBtn.firstElementChild);
+        if (menuBtn.firstElementChild) addTarget(menuBtn.firstElementChild);
         menuBtn.click();
         fav = await waitFor(findFavoritesLink, 1800);
         for (let i = 0; !fav && i < menuTargets.length; i++) {
           clickWithFallback(menuTargets[i]);
           fav = await waitFor(findFavoritesLink, 1800);
         }
-      }
-      if (!fav) {
-        log('Favoriler geçişi: MENÜ açılmadı veya Favorilerim görünmedi.');
-        return false;
+        if (!fav) {
+          let info = menuBtn.tagName.toLowerCase();
+          try {
+            const r = menuBtn.getBoundingClientRect();
+            info += ` (${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)})`;
+          } catch (e) { /* yoksay */ }
+          log(`Favoriler geçişi: MENÜ açılmadı [${info}]. Favorilerim'i bir kez elle açarsan adresi kaydedilir.`);
+          return false;
+        }
       }
       await humanPause(650, 1600);
       fav.click();
@@ -1339,6 +1384,7 @@
       const arrived = await waitFor(() => !isLoadingSpinnerVisible() && (isFavoritesScreen() || (target ? !!findSearchButton(target) : !!findSearchButton())), 6000);
       await settle(500, 2500);
       if (arrived || isFavoritesScreen() || (target ? findSearchButton(target) : findSearchButton())) {
+        recordFavUrlIfHere();
         log('Ana sayfadan Favoriler ekranına otomatik geçildi.');
         return true;
       }
@@ -1357,7 +1403,10 @@
     cfg.dailyCount = dq.used + 1;
     sessionChecks++;
     save();
-    render();
+    window.addEventListener('hashchange', recordFavUrlIfHere);
+  setInterval(recordFavUrlIfHere, 4000);
+  recordFavUrlIfHere();
+  render();
   }
 
   function schedule(first, summary) {
@@ -1524,7 +1573,7 @@
   }
 
   // Açılan saat grubunun içindeki ilk müsait (renkli/aktif) dakika butonunu (ör. 15:45) bulur.
-  function findAvailableMinuteSlot(groupEl, allGroups = []) {
+  function findAvailableMinuteSlot(groupEl, allGroups = [], skipTimes = null) {
     const container = getHourGroupContainer(groupEl);
     if (!container) return null;
     const isGroupHeader = (el) => el === groupEl || (groupEl && groupEl.contains(el)) || allGroups.some((g) => g === el || g.contains(el));
@@ -1534,7 +1583,7 @@
       if (!isVisible(b) || isDisabledEl(b) || b.closest('#mhrs-takipci-host, .ant-collapse-header, header, nav') || isGroupHeader(b)) continue;
       if (b.children.length > 4) continue;
       const t = extractMinuteTime(labelOf(b) || b.textContent || '');
-      if (!t || !timeMatchesCfg(t)) continue;
+      if (!t || !timeMatchesCfg(t) || (skipTimes && skipTimes.has(t))) continue;
       const clickTarget = b.closest(CLICKABLE + ', .ant-btn, .ant-tag') || b;
       if (isDisabledEl(clickTarget) || isGroupHeader(clickTarget)) continue;
       if (isAvailableSlotBtn(clickTarget)) return clickTarget;
@@ -1594,60 +1643,77 @@
       : extractHospitalName(pageText, cardHospital);
 
     // Saat grubu akordiyonu (> 08:00, > 09:00 ...) varsa uygun saati aç ve dakika slotunu doğrula.
+    // Kullanıcı "Aramaya Devam Et" derse bu hekimdeki diğer uygun saatleri kontrol etmeye devam eder; kalmazsa sıradaki hekime geçer.
     const groups = findHourGroups();
-    let pickedSlot = null;
-    const seenInGroups = [];
-    if (groups.length) {
-      const matchingGroups = groups.filter((g) => {
-        const m = TIME_ONLY_RE.exec(cleanHourText(g));
-        if (!m) return false;
-        const hh = pad(+m[1]);
-        if (cfg.timeFrom && hh < cfg.timeFrom.slice(0, 2)) return false;
-        if (cfg.timeTo && hh > cfg.timeTo.slice(0, 2)) return false;
-        return true;
-      });
-      for (const g of matchingGroups) {
-        if (cancelBook) { log('Otomatik alma iptal edildi.'); return 'otomatik alma iptal edildi'; }
-        pickedSlot = findAvailableMinuteSlot(g, groups);
-        if (pickedSlot) break;
-        const item = g.closest ? g.closest('.ant-collapse-item') : null;
-        if (g.scrollIntoView) g.scrollIntoView({ block: 'center' });
-        if (!item || !item.classList.contains('ant-collapse-item-active')) {
-          await humanPause(650, 1850);
-          g.click();
-          await sleep(250);
-          if (item && !item.classList.contains('ant-collapse-item-active')) {
-            const inner = g.querySelector('.ant-collapse-expand-icon, [role="img"], svg, span') || g;
-            ['pointerdown', 'mousedown', 'mouseup', 'click'].forEach((ev) => {
-              inner.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true }));
-            });
-          }
-        }
-        pickedSlot = await waitFor(() => findAvailableMinuteSlot(g, groups), 3500);
-        if (pickedSlot) break;
-        collectGroupTimes(g, groups).forEach((t) => { if (!seenInGroups.includes(t)) seenInGroups.push(t); });
-      }
-      if (!pickedSlot) {
-        const gNames = matchingGroups.map(cleanHourText).join(', ');
-        const seenNote = seenInGroups.length ? ` (görülen: ${seenInGroups.slice(0, 5).join(', ')})` : '';
-        log(gNames ? `Uygun saat diliminde (${gNames}) müsait dakika bulunamadı${seenNote}; devam ediliyor.` : 'Seçili saat aralığına uyan saat grubu yok; devam ediliyor.');
-        return '__RESUME__';
-      }
-    }
-
-    // Gerçek müsait tarih + saat + hastane doğrulandı; şimdi bildirim + alarm ver.
-    const pickedTime = pickedSlot ? (extractMinuteTime(labelOf(pickedSlot)) || labelOf(pickedSlot)) : (slot.time || '');
-    const dateStr = fmt({ iso: slot.iso, time: '' });
-    const matchBody = formatMatchNotification({
-      hospital: pageHospital,
-      date: dateStr,
-      time: pickedTime,
-      fallback: detail || fmt(slot),
+    const matchingGroups = groups.filter((g) => {
+      const m = TIME_ONLY_RE.exec(cleanHourText(g));
+      if (!m) return false;
+      const hh = pad(+m[1]);
+      if (cfg.timeFrom && hh < cfg.timeFrom.slice(0, 2)) return false;
+      if (cfg.timeTo && hh > cfg.timeTo.slice(0, 2)) return false;
+      return true;
     });
-    log('UYGUN: ' + matchBody.replace(/\n/g, ' · '));
-
+    const rejectedTimes = new Set();
+    let pickedSlot = null;
+    let pickedTime = '';
+    let matchBody = '';
     let fromActionBook = false;
-    if (notifyOnly) {
+
+    while (true) {
+      busySince = Date.now();
+      pickedSlot = null;
+      const seenInGroups = [];
+      if (groups.length) {
+        for (const g of matchingGroups) {
+          if (cancelBook) { log('Otomatik alma iptal edildi.'); return 'otomatik alma iptal edildi'; }
+          pickedSlot = findAvailableMinuteSlot(g, groups, rejectedTimes);
+          if (pickedSlot) break;
+          const item = g.closest ? g.closest('.ant-collapse-item') : null;
+          if (g.scrollIntoView) g.scrollIntoView({ block: 'center' });
+          if (!item || !item.classList.contains('ant-collapse-item-active')) {
+            await humanPause(650, 1850);
+            g.click();
+            await sleep(250);
+            if (item && !item.classList.contains('ant-collapse-item-active')) {
+              const inner = g.querySelector('.ant-collapse-expand-icon, [role="img"], svg, span') || g;
+              ['pointerdown', 'mousedown', 'mouseup', 'click'].forEach((ev) => {
+                inner.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true }));
+              });
+            }
+          }
+          pickedSlot = await waitFor(() => findAvailableMinuteSlot(g, groups, rejectedTimes), 3500);
+          if (pickedSlot) break;
+          collectGroupTimes(g, groups).forEach((t) => { if (!seenInGroups.includes(t)) seenInGroups.push(t); });
+        }
+        if (!pickedSlot) {
+          if (rejectedTimes.size > 0) {
+            log('Bu hekimde başka uygun saat yok; sıradaki hekime geçiliyor.');
+          } else {
+            const gNames = matchingGroups.map(cleanHourText).join(', ');
+            const seenNote = seenInGroups.length ? ` (görülen: ${seenInGroups.slice(0, 5).join(', ')})` : '';
+            log(gNames ? `Uygun saat diliminde (${gNames}) müsait dakika bulunamadı${seenNote}; devam ediliyor.` : 'Seçili saat aralığına uyan saat grubu yok; devam ediliyor.');
+          }
+          return '__RESUME__';
+        }
+      }
+
+      // Gerçek müsait tarih + saat + hastane doğrulandı; şimdi bildirim + alarm ver.
+      pickedTime = pickedSlot ? (extractMinuteTime(labelOf(pickedSlot)) || labelOf(pickedSlot)) : (slot.time || '');
+      const dateStr = fmt({ iso: slot.iso, time: '' });
+      matchBody = formatMatchNotification({
+        hospital: pageHospital,
+        date: dateStr,
+        time: pickedTime,
+        fallback: detail || fmt(slot),
+      });
+      log('UYGUN: ' + matchBody.replace(/\n/g, ' · '));
+
+      if (!notifyOnly) {
+        notify('MHRS: randevu açıldı!', matchBody, { priority: 'high', tags: 'calendar,bell' });
+        alarm();
+        break;
+      }
+
       notifyMatch('MHRS: Randevu bulundu!', matchBody, { priority: 'high', tags: 'calendar,bell' });
       alarm();
       if (pickedSlot) pickedSlot.style.outline = '3px solid #e11';
@@ -1661,13 +1727,15 @@
         $('matchBar').hidden = true;
         clearMatchNotif();
       };
+      let userContinued = false;
       for (let s = 180; s > 0; s--) {
         busySince = Date.now();
         if (!cfg.running) { endDecision(); return 'durduruldu'; }
         if (pendingMatchDecision === 'continue') {
           endDecision();
-          log('Kullanıcı seçimi: aramaya devam ediliyor.');
-          return '__RESUME__';
+          if (pickedSlot) pickedSlot.style.outline = '';
+          userContinued = true;
+          break;
         }
         if (pendingMatchDecision === 'book') {
           endDecision();
@@ -1690,15 +1758,21 @@
         setStatus(`karar bekleniyor (${s} sn)`);
         await sleep(1000);
       }
-      if (!fromActionBook) {
-        endDecision();
-        if (!cfg.running) return 'durduruldu';
-        log('3 dk içinde işlem yapılmadı; aramaya otomatik devam ediliyor.');
+      if (fromActionBook) break;
+      if (userContinued) {
+        if (groups.length && pickedTime) {
+          rejectedTimes.add(pickedTime);
+          log('Kullanıcı seçimi: aynı hekimdeki diğer uygun saatler kontrol ediliyor…');
+          await humanPause(500, 1200);
+          continue;
+        }
+        log('Kullanıcı seçimi: sıradaki hekime geçiliyor…');
         return '__RESUME__';
       }
-    } else {
-      notify('MHRS: randevu açıldı!', matchBody, { priority: 'high', tags: 'calendar,bell' });
-      alarm();
+      endDecision();
+      if (!cfg.running) return 'durduruldu';
+      log('3 dk içinde işlem yapılmadı; aramaya otomatik devam ediliyor.');
+      return '__RESUME__';
     }
 
     if (!fromActionBook && cfg.bookDelaySec > 0) {
@@ -2068,13 +2142,14 @@
   $('wNight').addEventListener('click', () => { cfg.lastWorkStart = ''; cfg.lastWorkStop = ''; $('workFrom').value = '19:00'; $('workTo').value = '09:00'; readCfg(); log('Zamanlayıcı ayarlandı: 19:00–09:00.'); });
   $('clrWork').addEventListener('click', () => { $('workFrom').value = ''; $('workTo').value = ''; readCfg(); log('Zamanlayıcı kapatıldı.'); });
   $('resetAdv').addEventListener('click', () => {
-    if (!window.confirm('Sıklık, günlük limit, saat ve zamanlayıcı ayarları varsayılana döndürülsün mü? (Favori listen ve günlük sayacın korunur.)')) return;
+    if (!window.confirm('Sıklık, günlük limit, saat ve zamanlayıcı ayarları varsayılana döndürülsün mü? (Kayıtlı profillerin, favori listen ve günlük sayacın korunur.)')) return;
     cfg.minSec = DEFAULTS.minSec;
     cfg.maxSec = DEFAULTS.maxSec;
     cfg.dailyLimit = DEFAULTS.dailyLimit;
     cfg.timeFrom = ''; cfg.timeTo = '';
     cfg.workFrom = ''; cfg.workTo = '';
     cfg.scopeSel = '';
+    cfg.favMode = DEFAULTS.favMode;
     cfg.autoBook = DEFAULTS.autoBook;
     cfg.bookDelaySec = DEFAULTS.bookDelaySec;
     save(); render(); syncNativeSchedule();
@@ -2320,6 +2395,9 @@
   window.__mhrsSetTheme = (dark) => { $('box').classList.toggle('dark', !!dark); };
   if (typeof window.__mhrsNativeDark === 'boolean') window.__mhrsSetTheme(window.__mhrsNativeDark);
   $('ver').textContent = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? 'v' + GM_info.script.version : '';
+  window.addEventListener('hashchange', recordFavUrlIfHere);
+  setInterval(recordFavUrlIfHere, 4000);
+  recordFavUrlIfHere();
   render();
   syncNativeSchedule();
   checkWorkSchedule();
