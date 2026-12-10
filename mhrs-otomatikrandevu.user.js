@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.5.0
+// @version      0.5.1
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -1180,14 +1180,29 @@
     return /hastane\s+randevusu\s+al/.test(t) && /aile\s+hekimi\s+randevusu\s+al/.test(t);
   }
 
+  function isOnScreenVisible(el) {
+    if (!el || !isVisible(el)) return false;
+    if (el.closest && el.closest('.ant-drawer:not(.ant-drawer-open), .ant-modal-wrap[style*="display: none"]')) return false;
+    try {
+      const cs = getComputedStyle(el);
+      if (cs.visibility === 'hidden' || cs.display === 'none' || parseFloat(cs.opacity) === 0) return false;
+      const r = el.getBoundingClientRect();
+      const vw = window.innerWidth || document.documentElement.clientWidth || 360;
+      const vh = window.innerHeight || document.documentElement.clientHeight || 640;
+      if (r.width <= 0 || r.height <= 0) return false;
+      if (r.right <= 2 || r.left >= vw - 2 || r.bottom <= 2 || r.top >= vh - 2) return false;
+    } catch (e) { /* yoksay */ }
+    return true;
+  }
+
   function findFavoritesLink() {
-    const hit = [...document.querySelectorAll('.ant-drawer a, .ant-drawer li, .ant-drawer .ant-menu-item, .ant-drawer [role="menuitem"], .ant-drawer button, .ant-drawer span, a, button, [role="menuitem"], [role="button"], li, .ant-menu-item, span, div')].find((el) => {
-      if (!isVisible(el) || el.closest('#mhrs-takipci-host') || el.children.length > 4) return false;
+    const hit = [...document.querySelectorAll('.ant-drawer-open a, .ant-drawer-open li, .ant-drawer-open .ant-menu-item, .ant-drawer-open [role="menuitem"], .ant-drawer-open button, .ant-drawer-open span, .ant-drawer-open div, a, button, [role="menuitem"], [role="button"], li, .ant-menu-item, span, div')].find((el) => {
+      if (!isOnScreenVisible(el) || el.closest('#mhrs-takipci-host') || el.children.length > 4) return false;
       return isFavoritesLinkText(el.innerText || '');
     }) || null;
     if (!hit) return null;
     const clickableParent = hit.closest('a, button, [role="menuitem"], .ant-menu-item, li');
-    return (clickableParent && isVisible(clickableParent) && !clickableParent.closest('#mhrs-takipci-host')) ? clickableParent : hit;
+    return (clickableParent && isOnScreenVisible(clickableParent) && !clickableParent.closest('#mhrs-takipci-host')) ? clickableParent : hit;
   }
 
   function findHamburgerMenuBtn() {
@@ -1198,10 +1213,10 @@
     );
     if (direct && !direct.closest('#mhrs-takipci-host')) {
       const target = direct.closest(CLICKABLE) || direct.parentElement || direct;
-      if (isVisible(target) && !target.closest('#mhrs-takipci-host')) return target;
+      if (isOnScreenVisible(target) && !target.closest('#mhrs-takipci-host')) return target;
     }
     const byText = [...document.querySelectorAll('header button, header [role="button"], header div, header span, .ant-layout-header button, .ant-layout-header [role="button"], .ant-layout-header div, .ant-layout-header span, button, a, [role="button"], div, span')].find((b) => {
-      if (!isVisible(b) || b.closest('#mhrs-takipci-host') || b.children.length > 4) return false;
+      if (!isOnScreenVisible(b) || b.closest('#mhrs-takipci-host') || b.children.length > 4) return false;
       if (!isMenuBtnText(labelOf(b))) return false;
       try {
         const r = b.getBoundingClientRect();
@@ -1216,7 +1231,7 @@
     let bestRight = -1;
     const topNodes = document.querySelectorAll('header button, header a, header [role="button"], header svg, header img, .ant-layout-header button, .ant-layout-header a, .ant-layout-header svg, .ant-layout-header img, button, a, [role="button"], svg, img');
     for (const el of topNodes) {
-      if (!isVisible(el) || el.closest('#mhrs-takipci-host')) continue;
+      if (!isOnScreenVisible(el) || el.closest('#mhrs-takipci-host')) continue;
       let r;
       try { r = el.getBoundingClientRect(); } catch (e) { continue; }
       if (r.top < 0 || r.top > 120 || r.bottom > 150) continue;
@@ -1237,8 +1252,9 @@
 
   function clickWithFallback(el) {
     if (!el) return;
-    el.click();
-    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    ['pointerdown', 'mousedown', 'mouseup', 'click'].forEach((ev) => {
+      el.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true }));
+    });
   }
 
   let autoFavNavBusy = false;
@@ -1287,9 +1303,12 @@
       }
       await humanPause(650, 1600);
       fav.click();
-      await sleep(300);
-      if (fav.isConnected && isVisible(fav) && !isFavoritesScreen()) {
-        fav.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      await sleep(350);
+      if (fav.isConnected && isOnScreenVisible(fav) && !isFavoritesScreen()) {
+        const inner = fav.querySelector('a, span') || fav;
+        ['pointerdown', 'mousedown', 'mouseup', 'click'].forEach((ev) => {
+          inner.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true }));
+        });
       }
       const arrived = await waitFor(() => !isLoadingSpinnerVisible() && (isFavoritesScreen() || (target ? !!findSearchButton(target) : !!findSearchButton())), 6000);
       await settle(500, 2500);
@@ -1297,6 +1316,7 @@
         log('Ana sayfadan Favoriler ekranına otomatik geçildi.');
         return true;
       }
+      if (!forStartup) log('Favorilerim tıklandı ancak sayfa açılmadı.');
       return false;
     } finally {
       autoFavNavBusy = false;
@@ -1755,6 +1775,7 @@
       log(`Tarih eşleşti (${detail}); saat/müsaitlik doğrulanıyor…`);
       let reason = '__RESUME__';
       for (let docTry = 0; docTry < 8; docTry++) {
+        busySince = Date.now();
         if (!cfg.running) return;
         const curScope = getScope();
         reason = await tryBook(curScope, matches[0], detail, !cfg.autoBook, docTry, fallbackHospital);
