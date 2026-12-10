@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.4.4
+// @version      0.4.5
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -906,24 +906,34 @@
     return null;
   }
 
-  // Eşleşen tarihin tıklanabilir "Randevu Al/Seç" elemanını sezgisel olarak bulur (DOĞRULANMADI).
-  function findSlotClickable(scope, slot) {
-    let best = null;
+  // Eşleşen tarihin tıklanabilir "Randevu Al/Seç" elemanlarını bulur (skipCount ile 2./3. doktor kartına geçebilir).
+  function findSlotClickable(scope, slot, skipCount = 0) {
+    const hits = [];
     for (const el of scope.querySelectorAll('*')) {
       const txt = el.textContent || '';
       if (txt.length > 160) continue;
-      const hit = extractSlots(txt).some((s) => s.iso === slot.iso && (!slot.time || s.time === slot.time));
-      if (hit && (!best || best.contains(el))) best = el;
+      if (extractSlots(txt).some((s) => s.iso === slot.iso && (!slot.time || s.time === slot.time))) {
+        hits.push(el);
+      }
     }
-    if (!best) return null;
-    let node = best;
-    for (let i = 0; node && i < 6; i++, node = node.parentElement) {
-      if (i > 0 && extractSlots(node.textContent || '').length > 1) break; // başka slotlara karışma
-      const b = [...node.querySelectorAll(CLICKABLE)].filter(isVisible).find((x) => /^(randevu\s*al|seç|randevuyu\s*seç|al)$/i.test(labelOf(x)));
-      if (b) return b;
-      if (node.matches && node.matches(CLICKABLE)) return node;
+    const leaves = hits.filter((el) => !hits.some((other) => other !== el && el.contains(other)));
+    const targets = [];
+    const seen = new Set();
+    for (const leaf of leaves) {
+      let node = leaf;
+      let chosen = leaf;
+      for (let i = 0; node && i < 6; i++, node = node.parentElement) {
+        if (i > 0 && extractSlots(node.textContent || '').length > 1) break;
+        const b = [...node.querySelectorAll(CLICKABLE)].filter(isVisible).find((x) => /^(randevu\s*al|seç|randevuyu\s*seç|al)$/i.test(labelOf(x)));
+        if (b) { chosen = b; break; }
+        if (node.matches && node.matches(CLICKABLE)) { chosen = node; break; }
+      }
+      if (!seen.has(chosen)) {
+        seen.add(chosen);
+        targets.push(chosen);
+      }
     }
-    return best;
+    return targets[skipCount] || null;
   }
 
   const DIALOG_SEL = '[role="dialog"],[aria-modal="true"],.ant-modal,.ant-modal-wrap,.modal,mat-dialog-container,.cdk-overlay-container';
@@ -1214,7 +1224,8 @@
       const m = /rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?/.exec(bg);
       if (m) {
         const r = +m[1], g = +m[2], b = +m[3], a = m[4] === undefined ? 1 : +m[4];
-        if (a > 0.5 && b >= 120 && b > r + 40 && g < b) return true;
+        const sat = Math.max(r, g, b) - Math.min(r, g, b);
+        if (a > 0.5 && sat >= 35) return true;
       }
     } catch (e) { /* yoksay */ }
     return false;
@@ -1244,9 +1255,10 @@
     return fallback;
   }
 
-  async function tryBook(scope, slot, detail = '', notifyOnly = false) {
-    const el = findSlotClickable(scope, slot);
+  async function tryBook(scope, slot, detail = '', notifyOnly = false, skipCount = 0) {
+    const el = findSlotClickable(scope, slot, skipCount);
     if (!el) {
+      if (skipCount > 0) return '__NO_MORE__';
       notify('MHRS: randevu açıldı!', detail || fmt(slot), { priority: 'high', tags: 'calendar,bell' }); alarm();
       log('Slot elemanı bulunamadı; MHRS’de elle al.');
       return 'slot bulunamadı';
@@ -1378,7 +1390,23 @@
     const needsHourCheck = !!(cfg.autoBook || ((cfg.timeFrom || cfg.timeTo) && !matches[0].time));
     if (needsHourCheck) {
       log(`Tarih eşleşti (${detail}); saat/müsaitlik doğrulanıyor…`);
-      const reason = await tryBook(scope, matches[0], detail, !cfg.autoBook);
+      let reason = '__RESUME__';
+      for (let docTry = 0; docTry < 3; docTry++) {
+        if (!cfg.running) return;
+        const curScope = getScope();
+        reason = await tryBook(curScope, matches[0], detail, !cfg.autoBook, docTry);
+        if (reason === '__NO_MORE__') { reason = '__RESUME__'; break; }
+        if (reason !== '__RESUME__') break;
+        // İlk doktorda seçili saat aralığında boşluk yoksa bir geriye dönüp sıradaki doktora bak (en fazla 3 doktor).
+        const backBtn = findBackButton();
+        if (backBtn) {
+          backBtn.click();
+          await waitFor(() => !isLoadingSpinnerVisible() && !!findSlotClickable(getScope(), matches[0], docTry + 1), 4500);
+          await settle(400, 2000);
+        } else {
+          break;
+        }
+      }
       if (reason === '__RESUME__' && cfg.running) {
         await returnToSearchScreen();
         const sum = `Son kontrol: ${fmtHM(Date.now())} · uygun saat yok, devam`;
