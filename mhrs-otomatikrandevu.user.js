@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.5.7
+// @version      0.5.8
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -418,7 +418,7 @@
 
   /* ================= Ayarlar & durum ================= */
 
-  const DEFAULTS = { from: '', to: '', relDays: 0, timeFrom: '', timeTo: '', workFrom: '19:30', workTo: '00:00', lastWorkWarn: '', lastWorkStart: '', lastWorkStop: '', minSec: 60, maxSec: 120, dailyLimit: 200, dailyCount: 0, dailyDate: '', favMode: true, favUrl: '', excludeTerms: '', autoBook: false, bookDelaySec: 3, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], profiles: [], activeProfile: '', ntfyTopic: '', running: false };
+  const DEFAULTS = { from: '', to: '', relDays: 0, timeFrom: '', timeTo: '', workFrom: '19:30', workTo: '00:00', lastWorkWarn: '', lastWorkStart: '', lastWorkStop: '', minSec: 60, maxSec: 120, dailyLimit: 200, dailyCount: 0, dailyDate: '', favMode: true, favUrl: '', excludeTerms: '', autoBook: false, bookDelaySec: 3, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], profiles: [], activeProfile: '', ntfyTopic: '', cooldownUntil: 0, rateLimitHits: 0, stats: null, running: false };
   function normalizeCfg(raw) {
     const c = Object.assign({}, DEFAULTS, raw && typeof raw === 'object' ? raw : {});
     c.minSec = Math.max(30, Number(c.minSec) || DEFAULTS.minSec);
@@ -429,6 +429,16 @@
     c.favMode = c.favMode !== false;
     c.favUrl = typeof c.favUrl === 'string' && /^https:\/\/(?:[^/]+\.)?mhrs\.gov\.tr\//i.test(c.favUrl) ? c.favUrl : '';
     c.excludeTerms = typeof c.excludeTerms === 'string' ? c.excludeTerms.trim().slice(0, 200) : '';
+    c.cooldownUntil = Number.isFinite(Number(c.cooldownUntil)) && Number(c.cooldownUntil) > 0 ? Math.floor(Number(c.cooldownUntil)) : 0;
+    c.rateLimitHits = Number.isFinite(Number(c.rateLimitHits)) && Number(c.rateLimitHits) > 0 ? Math.min(10, Math.floor(Number(c.rateLimitHits))) : 0;
+    const rawSt = c.stats && typeof c.stats === 'object' ? c.stats : null;
+    c.stats = rawSt && typeof rawSt.date === 'string'
+      ? {
+          date: rawSt.date,
+          matches: Math.max(0, Math.floor(Number(rawSt.matches) || 0)),
+          rateLimits: Array.isArray(rawSt.rateLimits) ? rawSt.rateLimits.slice(-10) : [],
+        }
+      : { date: todayISO(), matches: 0, rateLimits: [] };
     c.autoBook = !!c.autoBook;
     c.bookDelaySec = Number.isFinite(Number(c.bookDelaySec)) ? Math.max(0, Math.min(15, Math.round(Number(c.bookDelaySec)))) : DEFAULTS.bookDelaySec;
     c.running = !!c.running;
@@ -491,8 +501,13 @@
 
   if (document.getElementById('mhrs-takipci-host')) return;
 
-  let timer = null, tickTimer = null, nextAt = 0, backoff = 1, busy = false, busySince = 0, cancelBook = false, origTitle = null, cancelActivePick = null, targetIdx = 0, targetQueue = [], waitingOffline = false, sessionChecks = 0, sessionStartAt = 0, nextBreakAt = randInt(15, 22), lastPaceMult = 1, cooldownUntil = 0, rateLimitHits = 0, pendingMatchDecision = null, awaitingMatchDecision = false;
-  const logLines = [];
+  let timer = null, tickTimer = null, nextAt = 0, backoff = 1, busy = false, busySince = 0, cancelBook = false, origTitle = null, cancelActivePick = null, targetIdx = 0, targetQueue = [], waitingOffline = false, sessionChecks = 0, sessionStartAt = 0, nextBreakAt = randInt(15, 22), lastPaceMult = 1, cooldownUntil = cfg.cooldownUntil > Date.now() ? cfg.cooldownUntil : 0, rateLimitHits = cooldownUntil > 0 ? cfg.rateLimitHits : 0, pendingMatchDecision = null, awaitingMatchDecision = false;
+  const logLines = (() => {
+    try {
+      const parsed = JSON.parse(GM_getValue('logs', '[]'));
+      return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string').slice(-100) : [];
+    } catch (e) { return []; }
+  })();
   const sleep = (ms) => (window.__nativeDelay ? window.__nativeDelay(ms) : new Promise((r) => setTimeout(r, ms)));
   const humanPause = (minMs = 700, maxMs = 1900) => sleep(randInt(minMs, maxMs));
   const isVisible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
@@ -676,20 +691,54 @@
         <button id="cancel" type="button" hidden>Otomatik almayı iptal et</button>
         <div id="matchBar" hidden><button id="bookNowBtn" type="button">✓ Randevuyu Al</button><button id="contSearchBtn" type="button">↻ Aramaya Devam</button></div>
         <details class="card logbox">
-          <summary><span id="logLast">Kayıtlar (son 30)</span></summary>
+          <summary><span id="logLast">Kayıtlar (son 100)</span></summary>
+          <div class="row between" style="margin-top:6px"><small id="statLine"></small><span class="row"><button id="copyLogs" class="clr" type="button">Kopyala</button><button id="clrLogs" class="clr" type="button">Temizle</button></span></div>
           <pre id="log" aria-live="polite"></pre>
         </details>
       </div>
     </div>`;
   const $ = (id) => root.getElementById(id);
 
+  function getTodayStats() {
+    const today = todayISO();
+    if (!cfg.stats || cfg.stats.date !== today) {
+      cfg.stats = { date: today, matches: 0, rateLimits: [] };
+    }
+    return cfg.stats;
+  }
+
+  function buildDiagnosticReport() {
+    const dq = dailyQuotaState(cfg.dailyCount, cfg.dailyDate, cfg.dailyLimit);
+    const st = getTodayStats();
+    const ver = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? 'v' + GM_info.script.version : '';
+    const rlStr = st.rateLimits.length
+      ? st.rateLimits.map((r) => `${r.at} @ ${r.daily}. sorgu (oturum ${r.session}. / ${r.mins} dk)`).join(' ; ')
+      : 'yok';
+    const header = [
+      `MHRS Takipçi ${ver} | ${dq.today}`,
+      `Aralık: ${cfg.minSec}-${cfg.maxSec} sn | Günlük: ${dq.used}/${cfg.dailyLimit} | Zamanlayıcı: ${cfg.workFrom && cfg.workTo ? cfg.workFrom + '-' + cfg.workTo : 'kapalı'} | Otomatik: ${cfg.autoBook ? 'açık' : 'kapalı'}`,
+      `Bugün eşleşme: ${st.matches} | RNDS1000 (${st.rateLimits.length}): ${rlStr}`,
+      '--- Kayıtlar ---',
+    ].join('\n');
+    return header + '\n' + logLines.join('\n');
+  }
+
+  function renderLogs() {
+    $('log').textContent = logLines.join('\n');
+    $('log').scrollTop = 1e9;
+    if ($('logLast')) $('logLast').textContent = logLines.length ? ('Kayıtlar · ' + logLines[logLines.length - 1]) : 'Kayıtlar (son 100)';
+    if ($('statLine')) {
+      const st = getTodayStats();
+      $('statLine').textContent = `Eşleşme: ${st.matches} · RNDS1000: ${st.rateLimits.length}`;
+    }
+  }
+
   function log(msg) {
     const line = new Date().toLocaleTimeString('tr-TR') + ' ' + msg;
     logLines.push(line);
-    if (logLines.length > 30) logLines.shift();
-    $('log').textContent = logLines.join('\n');
-    $('log').scrollTop = 1e9;
-    if ($('logLast')) $('logLast').textContent = 'Kayıtlar · ' + line;
+    if (logLines.length > 100) logLines.shift();
+    try { GM_setValue('logs', JSON.stringify(logLines)); } catch (e) { /* yoksay */ }
+    renderLogs();
   }
   const fmtHM = (ts) => new Date(ts).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
   const pushNativeStatus = (t) => {
@@ -1645,8 +1694,13 @@
   }
 
   function stop(reason) {
-    cfg.running = false; save();
-    clearTimeout(timer); backoff = 1; waitingOffline = false; sessionChecks = 0; sessionStartAt = 0; nextBreakAt = randInt(15, 22); lastPaceMult = 1; targetQueue = []; cooldownUntil = 0; rateLimitHits = 0;
+    cfg.running = false;
+    if (cooldownUntil <= Date.now()) {
+      cooldownUntil = 0; rateLimitHits = 0;
+      cfg.cooldownUntil = 0; cfg.rateLimitHits = 0;
+    }
+    save();
+    clearTimeout(timer); backoff = 1; waitingOffline = false; sessionChecks = 0; sessionStartAt = 0; nextBreakAt = randInt(15, 22); lastPaceMult = 1; targetQueue = [];
     cancelBook = true;
     pendingMatchDecision = null;
     awaitingMatchDecision = false;
@@ -1908,6 +1962,9 @@
         fallback: detail || fmt(slot),
       });
       log('UYGUN: ' + matchBody.replace(/\n/g, ' · '));
+      getTodayStats().matches++;
+      save();
+      renderLogs();
 
       if (!notifyOnly) {
         notify('MHRS: randevu açıldı!', matchBody, { priority: 'high', tags: 'calendar,bell' });
@@ -2148,6 +2205,11 @@
 
   async function handleRateLimit() {
     rateLimitHits++;
+    const dq = dailyQuotaState(cfg.dailyCount, cfg.dailyDate, cfg.dailyLimit);
+    const st = getTodayStats();
+    const minsElapsed = sessionStartAt > 0 ? Math.max(0, Math.round((Date.now() - sessionStartAt) / 60000)) : 0;
+    st.rateLimits.push({ at: fmtHM(Date.now()), daily: dq.used, session: sessionChecks, mins: minsElapsed });
+    if (st.rateLimits.length > 10) st.rateLimits.shift();
     const rlModal = findRateLimitModal();
     if (rlModal && rlModal.okBtn) {
       rlModal.okBtn.click();
@@ -2155,9 +2217,16 @@
     }
     const cd = rateLimitCooldownMs(rateLimitHits);
     if (!cd) {
+      cooldownUntil = 0;
+      cfg.cooldownUntil = 0;
+      cfg.rateLimitHits = 0;
+      save();
       return halt('MHRS geçici sorgu kısıtlaması sürüyor; hesabını korumak için takip durduruldu.');
     }
     cooldownUntil = Date.now() + cd;
+    cfg.cooldownUntil = cooldownUntil;
+    cfg.rateLimitHits = rateLimitHits;
+    save();
     const mins = Math.round(cd / 60000);
     const msg = `MHRS geçici sorgu kısıtlaması algılandı: ${mins} dk dinlenme moduna geçildi; ~${fmtHM(cooldownUntil)} civarı tekrar denenecek.`;
     log(msg);
@@ -2171,6 +2240,8 @@
     if (cooldownUntil > Date.now()) return schedule(false);
     if (cooldownUntil > 0) {
       cooldownUntil = 0;
+      cfg.cooldownUntil = 0;
+      save();
       log('Dinlenme süresi bitti; tekrar deneniyor…');
     }
     const dq = dailyQuotaState(cfg.dailyCount, cfg.dailyDate, cfg.dailyLimit);
@@ -2259,6 +2330,11 @@
       if (b === '__RATE_LIMIT__') return handleRateLimit();
       if (b) return halt(b);
       rateLimitHits = 0;
+      if (cfg.rateLimitHits || cfg.cooldownUntil) {
+        cfg.rateLimitHits = 0;
+        cfg.cooldownUntil = 0;
+        save();
+      }
       const errModal = findTempErrorModal();
       if (errModal) {
         if (errModal.okBtn) {
@@ -2515,6 +2591,36 @@
     log(`Profil silindi: ${name}.`);
   });
   $('cancel').addEventListener('click', () => { cancelBook = true; });
+  $('copyLogs').addEventListener('click', async () => {
+    const report = buildDiagnosticReport();
+    let ok = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(report);
+        ok = true;
+      }
+    } catch (e) { /* yedeğe düş */ }
+    if (!ok) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = report;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        ta.remove();
+      } catch (e) { ok = false; }
+    }
+    const btn = $('copyLogs');
+    btn.textContent = ok ? 'Kopyalandı ✓' : 'Kopyalanamadı';
+    setTimeout(() => { btn.textContent = 'Kopyala'; }, 2000);
+  });
+  $('clrLogs').addEventListener('click', () => {
+    logLines.length = 0;
+    try { GM_setValue('logs', '[]'); } catch (e) { /* yoksay */ }
+    renderLogs();
+  });
   $('skipWait').addEventListener('click', () => {
     if (!cfg.running || busy) return;
     if (cooldownUntil > Date.now()) {
@@ -2673,15 +2779,24 @@
   window.addEventListener('hashchange', recordFavUrlIfHere);
   setInterval(recordFavUrlIfHere, 4000);
   recordFavUrlIfHere();
+  renderLogs();
   render();
   syncNativeSchedule();
   checkWorkSchedule();
-  log('Hazır. En sorunsuz yöntem: Favoriler ekranında "+ Favori / Ara butonu ekle" ile ilgili "Randevu Al" butonunu ekle, sonra Takibi Başlat.');
+  if (!logLines.length) {
+    log('Hazır. En sorunsuz yöntem: Favoriler ekranında "+ Favori / Ara butonu ekle" ile ilgili "Randevu Al" butonunu ekle, sonra Takibi Başlat.');
+  }
   if (cfg.running) {
     sessionStartAt = Date.now();
     if (window.AndroidBridge && window.AndroidBridge.setTracking) {
       try { window.AndroidBridge.setTracking(true); } catch (e) { /* yoksay */ }
     }
-    log('Sayfa yenilendi, takip devam ediyor.'); schedule(true);
+    if (cooldownUntil > Date.now()) {
+      log(`Sayfa yenilendi; RNDS1000 dinlenmesi sürüyor (~${fmtHM(cooldownUntil)} civarı devam edilecek).`);
+      schedule(false);
+    } else {
+      log('Sayfa yenilendi, takip devam ediyor.');
+      schedule(true);
+    }
   }
 })();
