@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.4.2
+// @version      0.4.3
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -366,11 +366,11 @@
       #st{flex:1 1 auto;min-width:54px;font-size:11px;background:rgba(255,255,255,.16);padding:2px 6px;border-radius:999px;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       #tg{flex:none;background:rgba(255,255,255,.18);color:#fff;border:none;border-radius:8px;padding:4px 8px;font-size:12px;line-height:1.2}
       #tg:hover{background:rgba(255,255,255,.28)}
-      #bd{padding:9px;display:grid;gap:8px;min-width:0}
-      .card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:8px 9px;display:grid;gap:6px;min-width:0}
+      #bd{padding:9px;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0}
+      .card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:8px 9px;display:grid;grid-template-columns:minmax(0,1fr);gap:6px;min-width:0;overflow:hidden}
       .ctitle{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;font-weight:600;color:#475569;text-transform:uppercase;letter-spacing:.3px;min-width:0}
       .grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px;min-width:0}
-      .field{display:grid;gap:2px;font-size:11px;color:#475569;min-width:0}
+      .field{display:grid;grid-template-columns:minmax(0,1fr);gap:2px;font-size:11px;color:#475569;min-width:0}
       .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;min-width:0}
       .between{justify-content:space-between}
       label{display:flex;gap:5px;align-items:center;min-width:0}
@@ -379,7 +379,7 @@
       .prof-row{flex-wrap:nowrap;padding-top:6px;border-top:1px solid #e2e8f0;margin-top:2px}
       .box.dark .prof-row{border-top-color:#334155}
       @media (prefers-color-scheme:dark){.prof-row{border-top-color:#334155}}
-      details.logbox summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:#475569;user-select:none}
+      details.logbox summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:#475569;user-select:none;min-width:0;max-width:100%;overflow:hidden}
       details.logbox summary::-webkit-details-marker{display:none}
       details.logbox summary span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       details.logbox summary::after{content:'▾';font-size:11px;flex:none;transition:transform .15s}
@@ -401,16 +401,19 @@
       .btn-add{width:100%;background:#f0fdfa;border:1px dashed #14b8a6;color:#0f766e;font-weight:600;padding:6px 8px}
       .btn-add:hover:not(:disabled){background:#ccfbf1}
       .clr{padding:2px 7px;font-size:11px;line-height:1.2;border-radius:6px;flex:none}
-      .tlist{display:grid;gap:4px;font-size:11.5px;min-width:0}
+      .tlist{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;font-size:11.5px;min-width:0}
       .titem{display:flex;gap:6px;align-items:center;background:#f1f5f9;border:1px solid #e2e8f0;padding:4px 7px;border-radius:7px;min-width:0}
       .titem span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
-      details.adv summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11.5px;line-height:1.3;font-weight:600;color:#475569;user-select:none}
+      details.adv summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11.5px;line-height:1.3;font-weight:600;color:#475569;user-select:none;min-width:0;max-width:100%;overflow:hidden}
       details.adv summary::-webkit-details-marker{display:none}
       details.adv summary::after{content:'▾';font-size:12px;flex:none;transition:transform .15s}
       details.adv[open] summary::after{transform:rotate(180deg)}
-      .adv-body{display:grid;gap:7px;padding-top:6px;border-top:1px solid #e2e8f0;margin-top:4px;min-width:0}
+      .adv-body{display:grid;grid-template-columns:minmax(0,1fr);gap:7px;padding-top:6px;border-top:1px solid #e2e8f0;margin-top:4px;min-width:0}
+      @media (max-width:480px){
+        .box:not(.min){left:8px;right:8px;bottom:8px;width:auto;max-width:none;max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px)}
+      }
       @media (max-width:360px){
-        .box:not(.min){right:6px;bottom:6px;max-width:calc(100vw - 12px);max-height:calc(100dvh - 12px)}
+        .box:not(.min){left:6px;right:6px;bottom:6px;max-height:calc(100dvh - 12px)}
         #bd{padding:7px;gap:6px}
         .card{padding:7px}
       }
@@ -1159,16 +1162,20 @@
     return false;
   }
 
+  function cleanHourText(el) {
+    return ((el && el.innerText) || '').replace(/^[>›▾⌄v\s]+/, '').trim();
+  }
+
   // "Randevu Al" ekranındaki saat grubu başlıklarını (> 08:00, > 09:00 ...) bulur.
   function findHourGroups() {
     const collapseHeaders = [...document.querySelectorAll('.ant-collapse-header')].filter((el) => {
       if (!isVisible(el) || isDisabledEl(el) || el.closest('#mhrs-takipci-host, header, nav')) return false;
-      return TIME_ONLY_RE.test((el.innerText || '').trim());
+      return TIME_ONLY_RE.test(cleanHourText(el));
     });
     if (collapseHeaders.length) return collapseHeaders;
     const raw = [...document.querySelectorAll('[role="button"], button, div')].filter((el) => {
       if (!isVisible(el) || isDisabledEl(el) || el.closest('#mhrs-takipci-host, header, nav')) return false;
-      const t = (el.innerText || '').trim();
+      const t = cleanHourText(el);
       return TIME_ONLY_RE.test(t) && (el.matches('[role="button"],button') || el.querySelector('.anticon-right, .anticon-down, svg'));
     });
     return raw.filter((el) => !raw.some((other) => other !== el && other.contains(el)));
@@ -1239,7 +1246,7 @@
     let pickedSlot = null;
     if (groups.length) {
       const matchingGroups = groups.filter((g) => {
-        const m = TIME_ONLY_RE.exec((g.innerText || '').trim());
+        const m = TIME_ONLY_RE.exec(cleanHourText(g));
         if (!m) return false;
         const hh = pad(+m[1]);
         if (cfg.timeFrom && hh < cfg.timeFrom.slice(0, 2)) return false;
@@ -1254,12 +1261,17 @@
         if (g.scrollIntoView) g.scrollIntoView({ block: 'center' });
         if (!item || !item.classList.contains('ant-collapse-item-active')) {
           g.click();
+          await sleep(200);
+          if (item && !item.classList.contains('ant-collapse-item-active')) {
+            g.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+          }
         }
         pickedSlot = await waitFor(() => findAvailableMinuteSlot(g, groups), 3500);
         if (pickedSlot) break;
       }
       if (!pickedSlot) {
-        log('Uygun saat diliminde boş dakika yok; takibe devam ediliyor.');
+        const gNames = matchingGroups.map(cleanHourText).join(', ');
+        log(gNames ? `Uygun saat diliminde (${gNames}) müsait mavi dakika bulunamadı; devam ediliyor.` : 'Seçili saat aralığına uyan saat grubu yok; devam ediliyor.');
         return '__RESUME__';
       }
     }
@@ -1299,7 +1311,14 @@
       alarm();
       return 'elle onay gerekli';
     }
-    if (!confirmBtn) { log('Onay butonu bulunamadı; MHRS’de elle onayla.'); alarm(); return 'elle onay gerekli'; }
+    if (!confirmBtn) {
+      const dlgBtns = [...document.querySelectorAll(DIALOG_SEL)].filter(isVisible)
+        .flatMap((d) => [...d.querySelectorAll(CLICKABLE)].filter(isVisible).map(labelOf))
+        .filter(Boolean).slice(0, 4).join(', ');
+      log(`Onay butonu bulunamadı${dlgBtns ? ' (' + dlgBtns + ')' : ''}; MHRS’de elle onayla.`);
+      alarm();
+      return 'elle onay gerekli';
+    }
     confirmBtn.click();
     // 1. onay sonrası mevcut randevu iptali için 2. bir uyarı penceresi çıkarsa kullanıcıyı uyar.
     const secondPrompt = await waitFor(() => findDialogConfirm() === 'EXISTING_APPT', 2000);
