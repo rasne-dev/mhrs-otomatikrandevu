@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.5.1
+// @version      0.5.2
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -1168,7 +1168,7 @@
     const hash = (location.hash || '').toLocaleLowerCase('tr');
     if (hash.includes('favori')) return true;
     return [...document.querySelectorAll('h1,h2,h3,h4,.ant-page-header-heading-title,.ant-card-head-title')].some(
-      (el) => isVisible(el) && !el.closest('#mhrs-takipci-host') && isFavoritesLinkText(el.innerText || '')
+      (el) => isOnScreenVisible(el) && !el.closest('#mhrs-takipci-host') && isFavoritesLinkText(el.innerText || '')
     );
   }
 
@@ -1206,13 +1206,13 @@
   }
 
   function findHamburgerMenuBtn() {
-    const direct = document.querySelector(
+    const directSel =
       'header .anticon-menu, header [data-icon="menu"], .ant-layout-header .anticon-menu, .ant-layout-header [data-icon="menu"], .anticon-menu, [data-icon="menu"], ' +
       'button[aria-label*="menü" i], button[aria-label*="menu" i], [role="button"][aria-label*="menü" i], [role="button"][aria-label*="menu" i], ' +
-      'img[src*="menu" i], img[alt*="menü" i], img[alt*="menu" i], [class*="hamburger" i], [class*="menu-btn" i], [class*="menuBtn" i], [class*="menuIcon" i]'
-    );
-    if (direct && !direct.closest('#mhrs-takipci-host')) {
-      const target = direct.closest(CLICKABLE) || direct.parentElement || direct;
+      'img[src*="menu" i], img[alt*="menü" i], img[alt*="menu" i], [class*="hamburger" i], [class*="menu-btn" i], [class*="menuBtn" i], [class*="menuIcon" i]';
+    for (const el of document.querySelectorAll(directSel)) {
+      if (el.closest('#mhrs-takipci-host')) continue;
+      const target = el.closest(CLICKABLE) || el.parentElement || el;
       if (isOnScreenVisible(target) && !target.closest('#mhrs-takipci-host')) return target;
     }
     const byText = [...document.querySelectorAll('header button, header [role="button"], header div, header span, .ant-layout-header button, .ant-layout-header [role="button"], .ant-layout-header div, .ant-layout-header span, button, a, [role="button"], div, span')].find((b) => {
@@ -1225,19 +1225,19 @@
     }) || null;
     if (byText) return byText.closest(CLICKABLE) || byText.parentElement || byText;
 
-    // Yedek: MHRS üst çubuğunun en sağ köşesindeki menü ikonu (SVG/IMG metinsiz çizilmişse).
+    // Yedek 1: MHRS üst çubuğunun en sağ köşesindeki menü ikonu (SVG/IMG/ikon/div).
     const vw = window.innerWidth || document.documentElement.clientWidth || 360;
     let best = null;
     let bestRight = -1;
-    const topNodes = document.querySelectorAll('header button, header a, header [role="button"], header svg, header img, .ant-layout-header button, .ant-layout-header a, .ant-layout-header svg, .ant-layout-header img, button, a, [role="button"], svg, img');
+    const topNodes = document.querySelectorAll('header *, .ant-layout-header *, button, a, [role="button"], svg, img, i');
     for (const el of topNodes) {
       if (!isOnScreenVisible(el) || el.closest('#mhrs-takipci-host')) continue;
       let r;
       try { r = el.getBoundingClientRect(); } catch (e) { continue; }
       if (r.top < 0 || r.top > 120 || r.bottom > 150) continue;
       if (r.width < 16 || r.width > 120 || r.height < 16 || r.height > 100) continue;
-      if (r.right < vw - 95) continue;
-      const cand = el.closest(CLICKABLE) || el.parentElement || el;
+      if (r.right < vw - 90) continue;
+      const cand = el.closest(CLICKABLE) || el;
       if (!cand || cand.closest('#mhrs-takipci-host')) continue;
       let cr = r;
       try { cr = cand.getBoundingClientRect(); } catch (e) { /* yoksay */ }
@@ -1247,7 +1247,27 @@
         best = cand;
       }
     }
-    return best;
+    if (best) return best;
+
+    // Yedek 2: Sağ üst köşedeki (≡ MENÜ) koordinatından elementsFromPoint ile doğrudan elemanı bul.
+    if (typeof document.elementsFromPoint === 'function') {
+      const xs = [vw - 26, vw - 40];
+      const ys = [28, 42, 56];
+      for (const y of ys) {
+        for (const x of xs) {
+          const stack = document.elementsFromPoint(Math.max(0, x), y) || [];
+          for (const el of stack) {
+            if (!el || el === document.body || el === document.documentElement || el.closest('#mhrs-takipci-host')) continue;
+            let r;
+            try { r = el.getBoundingClientRect(); } catch (e) { continue; }
+            if (r.width >= 16 && r.width <= 140 && r.height >= 16 && r.height <= 110 && r.right >= vw - 90) {
+              return el.closest(CLICKABLE) || el;
+            }
+          }
+        }
+      }
+    }
+    return null;
   }
 
   function clickWithFallback(el) {
@@ -1273,8 +1293,10 @@
           || modal.querySelector('.ant-modal-close, button[aria-label*="close" i], button[aria-label*="kapat" i]');
         if (!closeBtn || !isVisible(closeBtn)) break;
         await humanPause(600, 1400);
-        closeBtn.click();
-        await settle(400, 2000);
+        if (closeBtn.isConnected && isOnScreenVisible(closeBtn)) {
+          closeBtn.click();
+          await settle(400, 2000);
+        }
       }
       if ((target && findSearchButton(target)) || (forStartup && isFavoritesScreen())) return true;
       // 2) Favorilerim bağlantısı ekrandaysa tıkla; yoksa sağ üst MENÜ'yü açıp Favorilerim'e tıkla
@@ -1282,23 +1304,27 @@
       if (!fav) {
         const menuBtn = findHamburgerMenuBtn();
         if (!menuBtn) {
-          if (!forStartup) log('Ana sayfada MENÜ butonu bulunamadı.');
+          log('Favoriler geçişi: sağ üst MENÜ butonu bulunamadı.');
           return false;
         }
         await humanPause(700, 1700);
-        menuBtn.click();
-        fav = await waitFor(findFavoritesLink, 2000);
-        if (!fav) {
-          clickWithFallback(menuBtn);
-          fav = await waitFor(findFavoritesLink, 2500);
+        const menuTargets = [menuBtn];
+        if (menuBtn.parentElement && menuBtn.parentElement !== document.body) {
+          try {
+            const pr = menuBtn.parentElement.getBoundingClientRect();
+            if (pr.width <= 150 && pr.height <= 120) menuTargets.push(menuBtn.parentElement);
+          } catch (e) { /* yoksay */ }
         }
-        if (!fav && menuBtn.firstElementChild) {
-          clickWithFallback(menuBtn.firstElementChild);
-          fav = await waitFor(findFavoritesLink, 2000);
+        if (menuBtn.firstElementChild) menuTargets.push(menuBtn.firstElementChild);
+        menuBtn.click();
+        fav = await waitFor(findFavoritesLink, 1800);
+        for (let i = 0; !fav && i < menuTargets.length; i++) {
+          clickWithFallback(menuTargets[i]);
+          fav = await waitFor(findFavoritesLink, 1800);
         }
       }
       if (!fav) {
-        if (!forStartup) log('MENÜ açıldı ancak Favorilerim bağlantısı bulunamadı.');
+        log('Favoriler geçişi: MENÜ açılmadı veya Favorilerim görünmedi.');
         return false;
       }
       await humanPause(650, 1600);
@@ -1316,7 +1342,7 @@
         log('Ana sayfadan Favoriler ekranına otomatik geçildi.');
         return true;
       }
-      if (!forStartup) log('Favorilerim tıklandı ancak sayfa açılmadı.');
+      log('Favoriler geçişi: Favorilerim tıklandı ancak sayfa açılmadı.');
       return false;
     } finally {
       autoFavNavBusy = false;
@@ -2321,7 +2347,7 @@
       if (!ok) startupNavDone = false;
     };
     const startupIv = setInterval(() => {
-      startupChecks++;
+      if (!isLoginScreen()) startupChecks++;
       if (startupNavDone || startupChecks > 30) { clearInterval(startupIv); return; }
       tryStartupFavNav();
     }, 1500);
