@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.4.6
+// @version      0.4.7
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -101,6 +101,11 @@
   // MHRS saat seçimi sonrası çıkabilen zararsız bilgilendirme penceresini (ör. RNDEAH) tanır.
   function isBookingInfoText(text) {
     return /\bRNDEAH\b|eğitim\s+ve\s+araştırma\s+hastanesi|uzman\s+ve\s+ekibi/i.test(text || '');
+  }
+
+  // MHRS'de randevu o saniyede başkası tarafından kapılınca çıkan (ör. RND3029) bilgi penceresini tanır.
+  function isSlotGoneText(text) {
+    return /\bRND3029\b|randevu\s+bilgilerine\s+ulaşılamamıştır|randevu\s+(?:dolu|kapıldı|artık\s+müsait\s+değil)/i.test(text || '');
   }
 
   // Favori kartındaki doktor/klinik metnini buton etiketlerinden temizleyerek özetler.
@@ -264,7 +269,7 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isBookingInfoText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates };
+    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates };
     return;
   }
 
@@ -955,6 +960,17 @@
     return null;
   }
 
+  function findSlotGoneModal() {
+    const visible = [...document.querySelectorAll(DIALOG_SEL)].filter(isVisible);
+    for (const d of visible) {
+      const txt = d.innerText || '';
+      if (!isSlotGoneText(txt)) continue;
+      const okBtn = [...d.querySelectorAll(CLICKABLE)].find((b) => isVisible(b) && /^(tamam|kapat|ok)$/i.test(labelOf(b)));
+      return { dialog: d, okBtn: okBtn || null };
+    }
+    return null;
+  }
+
   function findDialogConfirm() {
     const visible = [...document.querySelectorAll(DIALOG_SEL)].filter(isVisible);
     // Önce tüm açık pencerelerde mevcut randevu/iptal uyarısı var mı kontrol et; varsa asla otomatik tıklama.
@@ -1326,7 +1342,25 @@
 
     if (notifyOnly) {
       if (pickedSlot) pickedSlot.style.outline = '3px solid #e11';
-      return 'eşleşme bulundu';
+      log('Elle alman için 3 dk bekleniyor; işlem yapılmazsa takip otomatik devam edecek.');
+      for (let s = 180; s > 0; s--) {
+        if (!cfg.running) return 'durduruldu';
+        const gone = findSlotGoneModal();
+        if (gone) {
+          if (gone.okBtn) gone.okBtn.click();
+          await settle(400, 2000);
+          log('Bu randevu başkası tarafından kapılmış; takibe devam ediliyor.');
+          return '__RESUME__';
+        }
+        if (findDialogConfirm() || findBookingInfoModal()) {
+          return 'eşleşme bulundu';
+        }
+        setStatus(`elle al (${s} sn)`);
+        await sleep(1000);
+      }
+      if (!cfg.running) return 'durduruldu';
+      log('3 dk içinde işlem yapılmadı; aramaya otomatik devam ediliyor.');
+      return '__RESUME__';
     }
 
     if (cfg.bookDelaySec > 0) {
@@ -1343,12 +1377,25 @@
     if (pickedSlot) {
       log('Saat seçildi: ' + pickedTime);
       if (pickedSlot.scrollIntoView) pickedSlot.scrollIntoView({ block: 'center' });
+      await sleep(150);
       pickedSlot.click();
+      await sleep(300);
+      // Bazı mobil WebView durumlarında .click() React dinleyicisini tetiklemezse yedek MouseEvent gönder.
+      if (!findDialogConfirm() && !findBookingInfoModal() && pickedSlot.isConnected) {
+        pickedSlot.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      }
     }
 
-    // Saat seçimi sonrası RNDEAH ("eğitim ve araştırma hastanesi") gibi ara bilgi penceresi çıkarsa Tamam'a bas.
-    await waitFor(() => findDialogConfirm() || findBookingInfoModal(), 6000);
+    // Saat seçimi sonrası RNDEAH ("eğitim ve araştırma hastanesi") veya RND3029 ("randevu bilgilerine ulaşılamamıştır") penceresini bekle.
+    await waitFor(() => findDialogConfirm() || findBookingInfoModal() || findSlotGoneModal(), 6000);
     if (cancelBook) { log('Otomatik alma iptal edildi.'); return 'otomatik alma iptal edildi'; }
+    const goneModal = findSlotGoneModal();
+    if (goneModal) {
+      if (goneModal.okBtn) goneModal.okBtn.click();
+      await settle(400, 2000);
+      log('Bu randevu başkası tarafından kapılmış; takibe devam ediliyor.');
+      return '__RESUME__';
+    }
     const infoModal = findBookingInfoModal();
     if (infoModal && infoModal.okBtn) {
       log('Hastane bilgilendirme penceresi geçildi.');
@@ -1373,15 +1420,27 @@
       return 'elle onay gerekli';
     }
     if (confirmBtn.scrollIntoView) confirmBtn.scrollIntoView({ block: 'center' });
+    await sleep(150);
     setStatus('onaylanıyor…');
+    log('Onay butonuna tıklanıyor: ' + labelOf(confirmBtn));
     confirmBtn.click();
-    // 1. onay sonrası mevcut/çakışan randevu (ör. RND5003) uyarısı çıkarsa durup kullanıcıyı uyar.
-    const secondPrompt = await waitFor(() => findDialogConfirm() === 'EXISTING_APPT', 2500);
-    if (secondPrompt) {
+    await sleep(400);
+    if (confirmBtn.isConnected && isVisible(confirmBtn) && findDialogConfirm() === confirmBtn) {
+      confirmBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    }
+    // 1. onay sonrası mevcut/çakışan randevu (ör. RND5003) veya slot kapıldı (RND3029) uyarısını kontrol et.
+    const afterConfirm = await waitFor(() => (findDialogConfirm() === 'EXISTING_APPT' ? 'EXISTING_APPT' : findSlotGoneModal()), 2500);
+    if (afterConfirm === 'EXISTING_APPT') {
       log('Mevcut veya çakışan randevu uyarısı çıktı; MHRS’de elle kontrol et.');
       notify('MHRS: elle onay gerekli', 'Mevcut/çakışan randevu uyarısı çıktı; uygulamayı açıp kontrol et.', { priority: 'high', tags: 'warning' });
       alarm();
       return 'elle onay gerekli';
+    }
+    if (afterConfirm) {
+      if (afterConfirm.okBtn) afterConfirm.okBtn.click();
+      await settle(400, 2000);
+      log('Bu randevu başkası tarafından kapılmış; takibe devam ediliyor.');
+      return '__RESUME__';
     }
     log('Onay tıklandı. Sonucu MHRS’de "Randevularım"dan kontrol et.');
     alarm(3);
@@ -1764,6 +1823,12 @@
   $('cancel').addEventListener('click', () => { cancelBook = true; });
   $('tg').addEventListener('click', (e) => { e.stopPropagation(); setCollapsed(!$('bd').hidden); });
   $('hd').addEventListener('click', () => { if ($('bd').hidden) setCollapsed(false); });
+  document.addEventListener('pointerdown', (e) => {
+    if ($('bd').hidden || cancelActivePick) return;
+    const path = e.composedPath ? e.composedPath() : [];
+    if (e.target === host || host.contains(e.target) || path.includes(host)) return;
+    setCollapsed(true);
+  }, true);
   setCollapsed(window.innerWidth <= 640 || isLoginScreen());
 
   function startTracking(fromScheduler = false) {

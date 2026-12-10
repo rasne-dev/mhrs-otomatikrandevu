@@ -1,6 +1,6 @@
 // Saf mantık testleri: node test/logic.test.js
 const assert = require('node:assert/strict');
-const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isBookingInfoText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates } = require('../mhrs-otomatikrandevu.user.js');
+const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates } = require('../mhrs-otomatikrandevu.user.js');
 
 // tarih biçimleri
 assert.deepEqual(extractSlots('Randevu: 12.12.2026 09:30'), [{ iso: '2026-12-12', time: '09:30' }]);
@@ -133,9 +133,11 @@ assert.equal(pVeryLong.delayMs, 240 * 1000);
 assert.equal(rateLimitCooldownMs(1), 60 * 60 * 1000);
 assert.equal(rateLimitCooldownMs(2), 120 * 60 * 1000);
 assert.equal(rateLimitCooldownMs(3), 0);
-// MHRS saat seçimi sonrası ara bilgilendirme (RNDEAH) tespiti
+// MHRS saat seçimi sonrası ara bilgilendirme (RNDEAH) ve slot kapıldı (RND3029) tespiti
 assert.equal(isBookingInfoText('Bilgi\nBu hastane bir eğitim ve araştırma hastanesidir. Bu klinikte hizmet uzman ve ekibi tarafından verilmektedir. (RNDEAH)'), true);
 assert.equal(isBookingInfoText('Mevcut randevunuzu iptal edip almak istiyor musunuz?'), false);
+assert.equal(isSlotGoneText('Bilgi\nRandevu bilgilerine ulaşılamamıştır.\n(RND3029)'), true);
+assert.equal(isSlotGoneText('Bu hastane bir eğitim ve araştırma hastanesidir. (RNDEAH)'), false);
 // profil göreli ve sabit tarih çözümü
 const pNow = new Date(2026, 11, 20, 10, 0, 0);
 assert.deepEqual(resolveProfileDates({ relDays: 3, from: '2026-12-01', to: '2026-12-04' }, '', '', pNow), { from: '2026-12-20', to: '2026-12-23', relDays: 3, expired: false });
