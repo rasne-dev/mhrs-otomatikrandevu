@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.4.5
+// @version      0.4.6
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -910,6 +910,7 @@
   function findSlotClickable(scope, slot, skipCount = 0) {
     const hits = [];
     for (const el of scope.querySelectorAll('*')) {
+      if (!isVisible(el) || el.closest('#mhrs-takipci-host')) continue;
       const txt = el.textContent || '';
       if (txt.length > 160) continue;
       if (extractSlots(txt).some((s) => s.iso === slot.iso && (!slot.time || s.time === slot.time))) {
@@ -939,7 +940,7 @@
   const DIALOG_SEL = '[role="dialog"],[aria-modal="true"],.ant-modal,.ant-modal-wrap,.modal,mat-dialog-container,.cdk-overlay-container';
 
   function isExistingApptDialog(el) {
-    return /iptal|zaten\s+.*randevu|mevcut\s+randevu|aktif\s+randevu|başka\s+bir\s+randevu|aynı\s+(?:branş|klinik|poliklinik).*randevu/i.test((el && el.innerText) || '');
+    return /iptal|çakışan|\bRND5003\b|zaten\s+.*randevu|mevcut\s+randevu|aktif\s+randevu|başka\s+bir\s+randevu|aynı\s+(?:branş|klinik|poliklinik).*randevu/i.test((el && el.innerText) || '');
   }
 
   function findBookingInfoModal() {
@@ -1161,6 +1162,8 @@
   function stop(reason) {
     cfg.running = false; save();
     clearTimeout(timer); backoff = 1; waitingOffline = false; sessionChecks = 0; nextBreakAt = randInt(12, 18); lastPaceMult = 1; targetQueue = []; cooldownUntil = 0; rateLimitHits = 0;
+    cancelBook = true;
+    $('cancel').hidden = true;
     if (window.AndroidBridge && window.AndroidBridge.setTracking) {
       try { window.AndroidBridge.setTracking(false); } catch (e) { /* yoksay */ }
     }
@@ -1335,6 +1338,7 @@
       }
       $('cancel').hidden = true;
     }
+    setStatus('saat seçiliyor…');
 
     if (pickedSlot) {
       log('Saat seçildi: ' + pickedTime);
@@ -1369,12 +1373,13 @@
       return 'elle onay gerekli';
     }
     if (confirmBtn.scrollIntoView) confirmBtn.scrollIntoView({ block: 'center' });
+    setStatus('onaylanıyor…');
     confirmBtn.click();
-    // 1. onay sonrası mevcut randevu iptali için 2. bir uyarı penceresi çıkarsa kullanıcıyı uyar.
-    const secondPrompt = await waitFor(() => findDialogConfirm() === 'EXISTING_APPT', 2000);
+    // 1. onay sonrası mevcut/çakışan randevu (ör. RND5003) uyarısı çıkarsa durup kullanıcıyı uyar.
+    const secondPrompt = await waitFor(() => findDialogConfirm() === 'EXISTING_APPT', 2500);
     if (secondPrompt) {
-      log('Mevcut randevu iptal onayı istendi; MHRS’de elle onayla.');
-      notify('MHRS: elle onay gerekli', 'Mevcut randevuyu iptal etme sorusu çıktı; uygulamayı açıp onayla.', { priority: 'high', tags: 'warning' });
+      log('Mevcut veya çakışan randevu uyarısı çıktı; MHRS’de elle kontrol et.');
+      notify('MHRS: elle onay gerekli', 'Mevcut/çakışan randevu uyarısı çıktı; uygulamayı açıp kontrol et.', { priority: 'high', tags: 'warning' });
       alarm();
       return 'elle onay gerekli';
     }
