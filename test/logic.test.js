@@ -1,6 +1,6 @@
 // Saf mantık testleri: node test/logic.test.js
 const assert = require('node:assert/strict');
-const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, formatMatchNotification } = require('../mhrs-otomatikrandevu.user.js');
+const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, formatMatchNotification, isFavoritesLinkText, isMenuBtnText } = require('../mhrs-otomatikrandevu.user.js');
 
 // tarih biçimleri
 assert.deepEqual(extractSlots('Randevu: 12.12.2026 09:30'), [{ iso: '2026-12-12', time: '09:30' }]);
@@ -154,9 +154,19 @@ assert.equal(timeInRange('15.45', '15:30', '22:00'), true);
 assert.equal(timeInRange('15:15', '15:30', '22:00'), false);
 assert.equal(timeInRange('22:00', '15:30', '22:00'), true);
 // hastane adı ayıklama ve bildirim biçimlendirme
+assert.equal(extractHospitalName('Hastane\nSemt Polikliniği / Ek Bina\nSERKAN KÖSE\nEn Erken Tarih\n11.12.2026 Cuma\nİSTANBUL- (ANADOLU)- SANCAKTEPE AĞIZ VE DİŞ SAĞLIĞI MERKEZİ\nDiş Hekimliği (Genel Diş)'), 'İSTANBUL- (ANADOLU)- SANCAKTEPE AĞIZ VE DİŞ SAĞLIĞI MERKEZİ');
 assert.equal(extractHospitalName('Randevu Al\nİSTANBUL KARTAL DR. LÜTFİ KIRDAR ŞEHİR HASTANESİ\nDiş Hekimliği\n11.12.2026'), 'İSTANBUL KARTAL DR. LÜTFİ KIRDAR ŞEHİR HASTANESİ');
 assert.equal(extractHospitalName('Alternatif Hastaneler sekmesinden randevu alabilirsiniz.\nİSTANBUL PENDİK AĞIZ VE DİŞ SAĞLIĞI MERKEZİ'), 'İSTANBUL PENDİK AĞIZ VE DİŞ SAĞLIĞI MERKEZİ');
-assert.equal(extractHospitalName('Sadece tarih 11.12.2026', 'İSTANBUL(ANADOLU) Diş Hekimliği'), 'İSTANBUL(ANADOLU) Diş Hekimliği');
+assert.equal(extractHospitalName('Hastane\nSadece tarih 11.12.2026', 'İSTANBUL(ANADOLU) Diş Hekimliği'), 'İSTANBUL(ANADOLU) Diş Hekimliği');
 assert.equal(formatMatchNotification({ hospital: 'KARTAL ŞEHİR HASTANESİ', date: '11.12.2026', time: '15:45' }), 'KARTAL ŞEHİR HASTANESİ\n11.12.2026 · 15:45');
 assert.equal(formatMatchNotification({ hospital: '', date: '11.12.2026', time: '15:45' }), '11.12.2026 · 15:45');
+// favoriler / menü etiket tanıma (Türkçe İ/ü duyarlı)
+assert.equal(isFavoritesLinkText('FAVORİLERİM'), true);
+assert.equal(isFavoritesLinkText('Favorilerim (3)'), true);
+assert.equal(isFavoritesLinkText('Favori Randevularım'), true);
+assert.equal(isFavoritesLinkText('Favori Hekimlerim'), true);
+assert.equal(isFavoritesLinkText('Randevularım'), false);
+assert.equal(isMenuBtnText('MENÜ'), true);
+assert.equal(isMenuBtnText('Menü'), true);
+assert.equal(isMenuBtnText('Ana Sayfa'), false);
 console.log('Tüm testler geçti');

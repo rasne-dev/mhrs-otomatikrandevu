@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.4.8
+// @version      0.4.9
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -292,11 +292,13 @@
     if (typeof text !== 'string' || !text.trim()) return cleanFb;
     const lines = text.split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
     const hospitalRe = /(hastane(si)?|ağız\s+ve\s+diş\s+sağlığı(\s+merkezi)?|tıp\s+fakültesi|eğitim\s+ve\s+araştırma|şehir\s+hastanesi|devlet\s+hastanesi|polikliniği|tıp\s+merkezi|sağlık\s+merkezi)/;
-    const noiseRe = /(alternatif\s+hastaneler|semt\s+polikliniği\s*\/\s*ek\s+bina|bu\s+hastane\s+bir\s+eğitim|sekmesinden|randevu\s+alabilirsiniz|uzman\s+ve\s+ekibi)/;
-    for (const line of lines) {
-      if (line.length < 6 || line.length > 120) continue;
+    const genericRe = /^(hastane(ler)?|semt\s+polikliniği|ek\s+bina|poliklinik|polikliniği|merkezi|tıp\s+merkezi|sağlık\s+merkezi|devlet\s+hastanesi|şehir\s+hastanesi|hastane\s+randevusu\s+al)$/;
+    const noiseRe = /(alternatif\s+hastaneler|semt\s+polikliniği\s*\/\s*ek\s+bina|bu\s+hastane\s+bir\s+eğitim|hastanede\s+bulunan|sekmesinden|randevu\s+alabilirsiniz|uzman\s+ve\s+ekibi)/;
+    for (const rawLine of lines) {
+      const line = rawLine.replace(/^(?:\(?H\)?\s+)/, '').trim();
+      if (line.length < 10 || line.length > 140) continue;
       const low = line.toLocaleLowerCase('tr');
-      if (noiseRe.test(low)) continue;
+      if (genericRe.test(low) || noiseRe.test(low)) continue;
       if (hospitalRe.test(low)) return line;
     }
     return cleanFb;
@@ -309,14 +311,25 @@
     return h || dt || fallback || '';
   }
 
+  function isFavoritesLinkText(raw) {
+    if (typeof raw !== 'string') return false;
+    const low = raw.replace(/\s+/g, ' ').trim().toLocaleLowerCase('tr');
+    return /^favoriler(im)?(\s*\(\d+\))?$/.test(low) || /^favori\s+(randevular[ıi]m|hekimler(im)?)$/.test(low);
+  }
+
+  function isMenuBtnText(raw) {
+    if (typeof raw !== 'string') return false;
+    return raw.replace(/\s+/g, ' ').trim().toLocaleLowerCase('tr') === 'menü';
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, formatMatchNotification };
+    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, formatMatchNotification, isFavoritesLinkText, isMenuBtnText };
     return;
   }
 
   /* ================= Ayarlar & durum ================= */
 
-  const DEFAULTS = { from: '', to: '', relDays: 0, timeFrom: '', timeTo: '', workFrom: '', workTo: '', lastWorkWarn: '', lastWorkStart: '', lastWorkStop: '', minSec: 60, maxSec: 120, dailyLimit: 200, dailyCount: 0, dailyDate: '', autoBook: false, bookDelaySec: 3, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], profiles: [], activeProfile: '', ntfyTopic: '', running: false };
+  const DEFAULTS = { from: '', to: '', relDays: 0, timeFrom: '', timeTo: '', workFrom: '', workTo: '', lastWorkWarn: '', lastWorkStart: '', lastWorkStop: '', minSec: 60, maxSec: 120, dailyLimit: 200, dailyCount: 0, dailyDate: '', favMode: true, autoBook: false, bookDelaySec: 3, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], profiles: [], activeProfile: '', ntfyTopic: '', running: false };
   function normalizeCfg(raw) {
     const c = Object.assign({}, DEFAULTS, raw && typeof raw === 'object' ? raw : {});
     c.minSec = Math.max(30, Number(c.minSec) || DEFAULTS.minSec);
@@ -324,6 +337,7 @@
     c.dailyLimit = Number.isFinite(Number(c.dailyLimit)) ? Math.max(0, Math.min(2000, Math.round(Number(c.dailyLimit)))) : DEFAULTS.dailyLimit;
     c.dailyCount = Math.max(0, Math.floor(Number(c.dailyCount) || 0));
     c.dailyDate = typeof c.dailyDate === 'string' ? c.dailyDate : '';
+    c.favMode = c.favMode !== false;
     c.autoBook = !!c.autoBook;
     c.bookDelaySec = Number.isFinite(Number(c.bookDelaySec)) ? Math.max(0, Math.min(15, Math.round(Number(c.bookDelaySec)))) : DEFAULTS.bookDelaySec;
     c.running = !!c.running;
@@ -388,6 +402,7 @@
   let timer = null, tickTimer = null, nextAt = 0, backoff = 1, busy = false, busySince = 0, cancelBook = false, origTitle = null, cancelActivePick = null, targetIdx = 0, targetQueue = [], waitingOffline = false, sessionChecks = 0, nextBreakAt = randInt(12, 18), lastPaceMult = 1, cooldownUntil = 0, rateLimitHits = 0, pendingMatchDecision = null, awaitingMatchDecision = false;
   const logLines = [];
   const sleep = (ms) => (window.__nativeDelay ? window.__nativeDelay(ms) : new Promise((r) => setTimeout(r, ms)));
+  const humanPause = (minMs = 700, maxMs = 1900) => sleep(randInt(minMs, maxMs));
   const isVisible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
   const labelOf = (el) => (el.innerText || el.value || el.getAttribute('aria-label') || '').trim();
   const safeQuery = (sel) => { try { return sel ? document.querySelector(sel) : null; } catch (e) { return null; } };
@@ -519,6 +534,10 @@
         </div>
         <div class="card">
           <div class="ctitle"><span>Takip Listesi</span><span class="row"><small id="btnInfo"></small><button id="clrBtn" class="clr" type="button" aria-label="Tüm ara butonlarını temizle" hidden>Temizle</button></span></div>
+          <div class="row between">
+            <label><input type="checkbox" id="favMode"> <b>Favorilerde ara</b></label>
+            <small id="favHint">Otomatik geçer</small>
+          </div>
           <div id="targets" class="tlist" hidden></div>
           <button id="pickBtn" class="btn-add" type="button">+ Favori / Ara butonu ekle</button>
           <div class="row prof-row">
@@ -622,6 +641,8 @@
     const dq = dailyQuotaState(cfg.dailyCount, cfg.dailyDate, cfg.dailyLimit);
     $('dailyLimit').value = cfg.dailyLimit;
     $('dailyInfo').textContent = cfg.dailyLimit > 0 ? `${dq.used}/${cfg.dailyLimit}` : `${dq.used} bugün`;
+    $('favMode').checked = cfg.favMode;
+    $('favHint').textContent = cfg.favMode ? 'Ana sayfadan geçer' : 'Normal arama';
     $('auto').checked = cfg.autoBook;
     $('autoHint').textContent = cfg.autoBook ? `${cfg.bookDelaySec} sn bekleyip alır` : 'Sadece bildirim';
     $('bookDelay').value = cfg.bookDelaySec;
@@ -907,7 +928,9 @@
     }
     return [...document.querySelectorAll(CLICKABLE)].find((b) => {
       if (!isVisible(b) || b.closest('header,nav,.ant-layout-header')) return false;
-      return /^randevu\s*ara$/i.test((b.innerText || b.value || '').trim());
+      const t = (b.innerText || b.value || '').trim();
+      if (cfg.favMode && isFavoritesScreen()) return /^randevu\s*(al|ara)$/i.test(t);
+      return /^randevu\s*ara$/i.test(t);
     }) || null;
   }
 
@@ -1123,6 +1146,7 @@
     for (let step = 0; step < 2; step++) {
       if (findSearchButton()) return;
       const backBtn = findBackButton();
+      await humanPause(700, 1800);
       if (backBtn) backBtn.click();
       else if (allowHistoryFallback) window.history.back();
       else return;
@@ -1132,12 +1156,30 @@
   }
 
   // Sayfa yenilenince veya Ana Sayfa'da başlatılınca: açık duyuru/bilgi penceresini kapatıp MENÜ -> Favorilerim'e otomatik geçer.
+  function isFavoritesScreen() {
+    const hash = (location.hash || '').toLocaleLowerCase('tr');
+    if (hash.includes('favori')) return true;
+    return [...document.querySelectorAll('h1,h2,h3,h4,.ant-page-header-heading-title,.ant-card-head-title')].some(
+      (el) => isVisible(el) && !el.closest('#mhrs-takipci-host') && isFavoritesLinkText(el.innerText || '')
+    );
+  }
+
+  function isMhrsHomeScreen() {
+    if (isLoginScreen() || isFavoritesScreen()) return false;
+    const hash = (location.hash || '').toLocaleLowerCase('tr');
+    if (hash === '' || hash === '#' || hash === '#/' || hash.includes('anasayfa') || hash.includes('home')) return true;
+    const t = (document.body ? document.body.innerText || '' : '').toLocaleLowerCase('tr');
+    return /hastane\s+randevusu\s+al/.test(t) && /aile\s+hekimi\s+randevusu\s+al/.test(t);
+  }
+
   function findFavoritesLink() {
-    return [...document.querySelectorAll('a,button,[role="menuitem"],[role="button"],li,.ant-menu-item,span,div')].find((el) => {
-      if (!isVisible(el) || el.closest('#mhrs-takipci-host') || el.children.length > 3) return false;
-      const t = (el.innerText || '').trim();
-      return /^favoriler(im)?$/i.test(t) || /^favori\s+randevular[ıi]m$/i.test(t);
+    const hit = [...document.querySelectorAll('.ant-drawer a, .ant-drawer li, .ant-drawer .ant-menu-item, .ant-drawer [role="menuitem"], .ant-drawer button, .ant-drawer span, a, button, [role="menuitem"], [role="button"], li, .ant-menu-item, span, div')].find((el) => {
+      if (!isVisible(el) || el.closest('#mhrs-takipci-host') || el.children.length > 4) return false;
+      return isFavoritesLinkText(el.innerText || '');
     }) || null;
+    if (!hit) return null;
+    const clickableParent = hit.closest('a, button, [role="menuitem"], .ant-menu-item, li');
+    return (clickableParent && isVisible(clickableParent) && !clickableParent.closest('#mhrs-takipci-host')) ? clickableParent : hit;
   }
 
   function findHamburgerMenuBtn() {
@@ -1146,42 +1188,74 @@
       const target = icon.closest(CLICKABLE) || icon.parentElement || icon;
       if (isVisible(target) && !target.closest('#mhrs-takipci-host')) return target;
     }
-    return [...document.querySelectorAll('header button, header [role="button"], header div, .ant-layout-header button, .ant-layout-header [role="button"], .ant-layout-header div, button')].find((b) => {
+    const byText = [...document.querySelectorAll('header button, header [role="button"], header div, header span, .ant-layout-header button, .ant-layout-header [role="button"], .ant-layout-header div, .ant-layout-header span, button, a, [role="button"], div, span')].find((b) => {
       if (!isVisible(b) || b.closest('#mhrs-takipci-host') || b.children.length > 4) return false;
-      return /^menü$/i.test(labelOf(b));
+      if (!isMenuBtnText(labelOf(b))) return false;
+      try {
+        const r = b.getBoundingClientRect();
+        return r.top >= 0 && r.top < 160;
+      } catch (e) { return true; }
     }) || null;
+    if (!byText) return null;
+    return byText.closest(CLICKABLE) || byText.parentElement || byText;
   }
 
-  async function navigateToFavoritesIfNeeded(target) {
-    if (!cfg.targets.length || isLoginScreen() || findSearchButton(target)) return false;
-    // 1) Ana sayfadaki duyuru / bilgilendirme penceresini kapat
-    for (let k = 0; k < 2; k++) {
-      const modal = [...document.querySelectorAll(DIALOG_SEL)].find((d) => isVisible(d) && !isRateLimitText(d.innerText || '') && !/\bHekimler\b/i.test(d.innerText || ''));
-      if (!modal) break;
-      const closeBtn = [...modal.querySelectorAll(CLICKABLE)].find((b) => isVisible(b) && /^(kapat|tamam|ok|anladım)$/i.test(labelOf(b)))
-        || modal.querySelector('.ant-modal-close, button[aria-label*="close" i], button[aria-label*="kapat" i]');
-      if (!closeBtn || !isVisible(closeBtn)) break;
-      closeBtn.click();
-      await settle(400, 2000);
+  function clickWithFallback(el) {
+    if (!el) return;
+    el.click();
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  }
+
+  let autoFavNavBusy = false;
+  async function navigateToFavoritesIfNeeded(target = null, forStartup = false) {
+    if (!cfg.favMode || isLoginScreen()) return false;
+    if (target && findSearchButton(target)) return false;
+    if (forStartup && isFavoritesScreen()) return false;
+    if (autoFavNavBusy) return false;
+    autoFavNavBusy = true;
+    try {
+      // 1) Ana sayfadaki duyuru / bilgilendirme penceresini kapat
+      for (let k = 0; k < 2; k++) {
+        const modal = [...document.querySelectorAll(DIALOG_SEL)].find((d) => isVisible(d) && !isRateLimitText(d.innerText || '') && !/\bHekimler\b/i.test(d.innerText || ''));
+        if (!modal) break;
+        const closeBtn = [...modal.querySelectorAll(CLICKABLE)].find((b) => isVisible(b) && /^(kapat|tamam|ok|anladım)$/i.test(labelOf(b)))
+          || modal.querySelector('.ant-modal-close, button[aria-label*="close" i], button[aria-label*="kapat" i]');
+        if (!closeBtn || !isVisible(closeBtn)) break;
+        await humanPause(600, 1400);
+        closeBtn.click();
+        await settle(400, 2000);
+      }
+      if ((target && findSearchButton(target)) || (forStartup && isFavoritesScreen())) return true;
+      // 2) Favorilerim bağlantısı ekrandaysa tıkla; yoksa sağ üst MENÜ'yü açıp Favorilerim'e tıkla
+      let fav = findFavoritesLink();
+      if (!fav) {
+        const menuBtn = findHamburgerMenuBtn();
+        if (!menuBtn) return false;
+        await humanPause(700, 1700);
+        menuBtn.click();
+        fav = await waitFor(findFavoritesLink, 2000);
+        if (!fav) {
+          clickWithFallback(menuBtn);
+          fav = await waitFor(findFavoritesLink, 2500);
+        }
+      }
+      if (!fav) return false;
+      await humanPause(650, 1600);
+      fav.click();
+      await sleep(300);
+      if (fav.isConnected && isVisible(fav) && !isFavoritesScreen()) {
+        fav.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      }
+      const arrived = await waitFor(() => !isLoadingSpinnerVisible() && (isFavoritesScreen() || (target ? !!findSearchButton(target) : !!findSearchButton())), 6000);
+      await settle(500, 2500);
+      if (arrived || isFavoritesScreen() || (target ? findSearchButton(target) : findSearchButton())) {
+        log('Ana sayfadan Favoriler ekranına otomatik geçildi.');
+        return true;
+      }
+      return false;
+    } finally {
+      autoFavNavBusy = false;
     }
-    if (findSearchButton(target)) return true;
-    // 2) Favorilerim bağlantısı ekrandaysa tıkla; yoksa sağ üst MENÜ'yü açıp Favorilerim'e tıkla
-    let fav = findFavoritesLink();
-    if (!fav) {
-      const menuBtn = findHamburgerMenuBtn();
-      if (!menuBtn) return false;
-      menuBtn.click();
-      fav = await waitFor(findFavoritesLink, 3000);
-    }
-    if (!fav) return false;
-    fav.click();
-    await waitFor(() => !isLoadingSpinnerVisible() && !!findSearchButton(target), 6000);
-    await settle(500, 2500);
-    if (findSearchButton(target)) {
-      log('Ana sayfadan Favoriler ekranına otomatik geçildi.');
-      return true;
-    }
-    return false;
   }
 
   /* ================= Döngü ================= */
@@ -1379,14 +1453,22 @@
   }
 
   function cardHospitalOf(el, fallback = '') {
+    const card = el && el.closest ? el.closest('.ant-list-item, .ant-card, tr, li') : null;
+    if (card && !card.closest('#mhrs-takipci-host')) {
+      const h = extractHospitalName(card.innerText || '', '');
+      if (h) return h;
+    }
     let node = el;
-    let bestText = '';
     for (let i = 0; node && i < 6 && node !== document.body; i++, node = node.parentElement) {
       const t = (node.innerText || '').trim();
-      if (t.length >= 15 && t.length <= 500) bestText = t;
-      if (t.length > 500) break;
+      if (i > 0 && extractSlots(t).length > 1) break;
+      if (t.length >= 15 && t.length <= 600) {
+        const h = extractHospitalName(t, '');
+        if (h) return h;
+      }
+      if (t.length > 600) break;
     }
-    return extractHospitalName(bestText, fallback);
+    return extractHospitalName('', fallback);
   }
 
   async function tryBook(scope, slot, detail = '', notifyOnly = false, skipCount = 0, fallbackHospital = '') {
@@ -1401,6 +1483,7 @@
     if (el.scrollIntoView) el.scrollIntoView({ block: 'center' });
     el.style.outline = '3px solid #e11';
     cancelBook = false;
+    await humanPause(650, 1700);
     el.click();
     await waitFor(() => findHourGroups().length > 0 || findDialogConfirm(), 6000);
     await settle(600, 3500);
@@ -1414,7 +1497,9 @@
       log(`Uygun tarih kapılmış (ekrandaki en yakın: ${fmt(pageDates[0])}); takibe devam ediliyor.`);
       return '__RESUME__';
     }
-    const pageHospital = extractHospitalName(pageText, cardHospital);
+    const pageHospital = (cardHospital && cardHospital !== fallbackHospital)
+      ? cardHospital
+      : extractHospitalName(pageText, cardHospital);
 
     // Saat grubu akordiyonu (> 08:00, > 09:00 ...) varsa uygun saati aç ve dakika slotunu doğrula.
     const groups = findHourGroups();
@@ -1436,6 +1521,7 @@
         const item = g.closest ? g.closest('.ant-collapse-item') : null;
         if (g.scrollIntoView) g.scrollIntoView({ block: 'center' });
         if (!item || !item.classList.contains('ant-collapse-item-active')) {
+          await humanPause(650, 1850);
           g.click();
           await sleep(250);
           if (item && !item.classList.contains('ant-collapse-item-active')) {
@@ -1537,7 +1623,7 @@
     if (pickedSlot) {
       log('Saat seçildi: ' + pickedTime);
       if (pickedSlot.scrollIntoView) pickedSlot.scrollIntoView({ block: 'center' });
-      await sleep(150);
+      await humanPause(350, 950);
       pickedSlot.click();
       await sleep(300);
       // Bazı mobil WebView durumlarında .click() React dinleyicisini tetiklemezse yedek MouseEvent gönder.
@@ -1560,6 +1646,7 @@
     const infoModal = findBookingInfoModal();
     if (infoModal && infoModal.okBtn) {
       log('Hastane bilgilendirme penceresi geçildi.');
+      await humanPause(400, 1000);
       infoModal.okBtn.click();
       await settle(400, 2500);
     }
@@ -1582,7 +1669,7 @@
       return 'elle onay gerekli';
     }
     if (confirmBtn.scrollIntoView) confirmBtn.scrollIntoView({ block: 'center' });
-    await sleep(150);
+    await humanPause(350, 950);
     setStatus('onaylanıyor…');
     log('Onay butonuna tıklanıyor: ' + labelOf(confirmBtn));
     confirmBtn.click();
@@ -1630,6 +1717,7 @@
         // İlk doktorda seçili saat aralığında boşluk yoksa bir geriye dönüp sıradaki doktora bak (en fazla 8 doktor).
         const backBtn = findBackButton();
         if (backBtn) {
+          await humanPause(800, 2100);
           backBtn.click();
           await waitFor(() => !isLoadingSpinnerVisible() && !!findSlotClickable(getScope(), matches[0], docTry + 1), 4500);
           await settle(400, 2000);
@@ -1750,6 +1838,7 @@
           return schedule();
         }
         if (btn.scrollIntoView) btn.scrollIntoView({ block: 'center' });
+        await humanPause(500, 1400);
         btn.click();
         bumpDailyCount();
         const hasOutcome = () => !!(findDoctorModalItem() || findNoResultModal() || findAltHospitalModal() || findRateLimitModal() || findTempErrorModal() || extractSlots(stripAltHospitalText(document.body ? document.body.innerText || '' : '')).length);
@@ -1759,6 +1848,7 @@
         const docItem = findDoctorModalItem();
         if (docItem) {
           log(`${prefix}Hekimler penceresinde kart seçildi.`);
+          await humanPause(650, 1650);
           docItem.click();
           await waitFor(() => !isLoadingSpinnerVisible() && !findDoctorModalItem() && (findNoResultModal() || findAltHospitalModal() || findRateLimitModal() || findTempErrorModal() || extractSlots(stripAltHospitalText(document.body ? document.body.innerText || '' : '')).length > 0), 12000);
           await settle();
@@ -1861,6 +1951,7 @@
     cfg.maxSec = Math.max(cfg.minSec + 10, +$('maxSec').value || DEFAULTS.maxSec);
     const rawDaily = $('dailyLimit').value;
     cfg.dailyLimit = rawDaily === '' ? DEFAULTS.dailyLimit : Math.max(0, Math.min(2000, Math.round(Number(rawDaily) || 0)));
+    cfg.favMode = $('favMode').checked;
     cfg.autoBook = $('auto').checked;
     const rawDelay = $('bookDelay').value;
     cfg.bookDelaySec = rawDelay === '' ? DEFAULTS.bookDelaySec : Math.max(0, Math.min(15, Math.round(Number(rawDelay) || 0)));
@@ -1875,7 +1966,12 @@
     return true;
   };
   ['from', 'to'].forEach((id) => $(id).addEventListener('change', () => { cfg.relDays = 0; readCfg(); }));
-  ['timeFrom', 'timeTo', 'workFrom', 'workTo', 'minSec', 'maxSec', 'dailyLimit', 'auto', 'bookDelay', 'ntfy'].forEach((id) => $(id).addEventListener('change', readCfg));
+  ['timeFrom', 'timeTo', 'workFrom', 'workTo', 'minSec', 'maxSec', 'dailyLimit', 'favMode', 'auto', 'bookDelay', 'ntfy'].forEach((id) => $(id).addEventListener('change', readCfg));
+  $('favMode').addEventListener('change', () => {
+    if (cfg.favMode && isMhrsHomeScreen() && !busy) {
+      navigateToFavoritesIfNeeded(null, true);
+    }
+  });
   $('wNight').addEventListener('click', () => { cfg.lastWorkStart = ''; cfg.lastWorkStop = ''; $('workFrom').value = '19:00'; $('workTo').value = '09:00'; readCfg(); log('Zamanlayıcı ayarlandı: 19:00–09:00.'); });
   $('clrWork').addEventListener('click', () => { $('workFrom').value = ''; $('workTo').value = ''; readCfg(); log('Zamanlayıcı kapatıldı.'); });
   $('resetAdv').addEventListener('click', () => {
@@ -2140,5 +2236,27 @@
       try { window.AndroidBridge.setTracking(true); } catch (e) { /* yoksay */ }
     }
     log('Sayfa yenilendi, takip devam ediyor.'); schedule(true);
+  } else if (cfg.favMode) {
+    // Uygulama/sayfa ilk açıldığında (veya giriş sonrası ana sayfaya düşüldüğünde) Favoriler ekranına otomatik geç.
+    let startupNavDone = false;
+    let startupChecks = 0;
+    const tryStartupFavNav = async () => {
+      if (startupNavDone || !cfg.favMode || cfg.running || busy) return;
+      if (isFavoritesScreen()) { startupNavDone = true; return; }
+      if (isLoginScreen()) return;
+      if (!isMhrsHomeScreen()) return;
+      if (!findHamburgerMenuBtn() && !findFavoritesLink()) return;
+      startupNavDone = true;
+      await sleep(700);
+      if (!cfg.favMode || cfg.running || busy || isFavoritesScreen() || isLoginScreen()) return;
+      const ok = await navigateToFavoritesIfNeeded(null, true);
+      if (!ok) startupNavDone = false;
+    };
+    const startupIv = setInterval(() => {
+      startupChecks++;
+      if (startupNavDone || startupChecks > 30) { clearInterval(startupIv); return; }
+      tryStartupFavNav();
+    }, 1500);
+    setTimeout(tryStartupFavNav, 1200);
   }
 })();
