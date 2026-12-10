@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.5.6
+// @version      0.5.7
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -225,23 +225,28 @@
     return { today, used, limit: lim, reached, msUntilMidnight };
   }
 
-  // Çalışma süresine göre insan benzeri ritim:
-  // İlk 15 dk daha kısa rastgele aralık (min 30 sn); 15–45 dk normal (1x); 45–90 dk 1.5x; 90–180 dk 2x; 3+ saat 2.5x.
-  // 15 dk sonrası her ~15–22 kontrolde kademeli dinlenme molası: 15–60 dk → 3–5 dk, 1–3 saat → 5–8 dk, 3+ saat → 6–10 dk.
-  function nextCheckDelayMs(minSec, maxSec, sessionChecks, backoff = 1, rnd = Math.random, breakDue = false, elapsedMin = 0) {
+  // Çalışma süresi, günlük toplam sorgu sayısı ve gece saatine (01:00–07:00) göre insan benzeri ritim:
+  // Günlük sorgu <40 ve ilk 10 dk daha canlı (~45–96 sn, min 30 sn); süre veya günlük sorgu arttıkça sakinleşir (1x → 1.5x → 2x → 2.5x).
+  // Gece 01:00–07:00 arasında otomatik sakin mod (en az 2.5x + uzun mola); 10 dk sonrası her ~12–18 kontrolde kademeli dinlenme molası verir.
+  function nextCheckDelayMs(minSec, maxSec, sessionChecks, backoff = 1, rnd = Math.random, breakDue = false, elapsedMin = 0, dailyUsed = 0, nowHour = -1) {
     const MAX_MS = 10 * 60 * 1000;
     const checks = Math.max(0, Math.floor(Number(sessionChecks) || 0));
     const mins = Math.max(0, Number(elapsedMin) || 0);
+    const daily = Math.max(0, Math.floor(Number(dailyUsed) || 0));
+    const nightQuiet = Number.isInteger(nowHour) && nowHour >= 1 && nowHour < 7;
     const byTime = mins >= 180 ? 2.5 : mins >= 90 ? 2 : mins >= 45 ? 1.5 : 1;
-    const byChecks = checks >= 90 ? 2.5 : checks >= 55 ? 2 : checks >= 30 ? 1.5 : 1;
-    const paceMult = Math.max(byTime, byChecks);
-    const early = mins < 15 && checks < 15;
-    if (!early && (breakDue || (checks > 0 && checks % 18 === 0 && breakDue !== false)) && backoff === 1) {
-      const breakSec = mins >= 180 ? randInt(360, 600, rnd) : mins >= 60 ? randInt(300, 480, rnd) : randInt(180, 300, rnd);
+    const byChecks = checks >= 80 ? 2.5 : checks >= 50 ? 2 : checks >= 25 ? 1.5 : 1;
+    const byDaily = daily >= 160 ? 2.5 : daily >= 120 ? 2 : daily >= 80 ? 1.5 : 1;
+    const paceMult = Math.max(byTime, byChecks, byDaily, nightQuiet ? 2.5 : 1);
+    const early = !nightQuiet && mins < 10 && checks < 10 && daily < 40;
+    if (!early && (breakDue || (checks > 0 && checks % 15 === 0 && breakDue !== false)) && backoff === 1) {
+      const breakSec = (nightQuiet || mins >= 180 || daily >= 140) ? randInt(360, 600, rnd)
+        : (mins >= 60 || daily >= 80) ? randInt(300, 480, rnd)
+          : randInt(180, 300, rnd);
       return { delayMs: Math.min(breakSec * 1000, MAX_MS), isBreak: true, paceMult };
     }
-    const effMin = early ? Math.max(30, Math.round(minSec * 0.65)) : Math.max(30, minSec);
-    const effMax = early ? Math.max(effMin + 15, Math.round(maxSec * 0.7)) : Math.max(effMin + 10, maxSec);
+    const effMin = early ? Math.max(30, Math.round(minSec * 0.75)) : Math.max(30, minSec);
+    const effMax = early ? Math.max(effMin + 15, Math.round(maxSec * 0.8)) : Math.max(effMin + 10, maxSec);
     const baseSec = randInt(effMin, effMax, rnd);
     const delayMs = Math.min(Math.round(baseSec * 1000 * paceMult * backoff), MAX_MS);
     return { delayMs, isBreak: false, paceMult };
@@ -399,14 +404,21 @@
     return '';
   }
 
+  function shouldAdvancePage(pageSlots, toISO = '') {
+    if (!Array.isArray(pageSlots) || !pageSlots.length) return false;
+    if (!toISO) return true;
+    const lastIso = pageSlots[pageSlots.length - 1] && pageSlots[pageSlots.length - 1].iso;
+    return !!(lastIso && lastIso <= toISO);
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, extractDoctorName, parseExcludeTerms, matchesExcludeTerms, formatMatchNotification, isFavoritesLinkText, isMenuBtnText, computeMhrsFilterBuckets, matchMhrsFilterBucket };
+    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, extractDoctorName, parseExcludeTerms, matchesExcludeTerms, formatMatchNotification, isFavoritesLinkText, isMenuBtnText, computeMhrsFilterBuckets, matchMhrsFilterBucket, shouldAdvancePage };
     return;
   }
 
   /* ================= Ayarlar & durum ================= */
 
-  const DEFAULTS = { from: '', to: '', relDays: 0, timeFrom: '', timeTo: '', workFrom: '', workTo: '', lastWorkWarn: '', lastWorkStart: '', lastWorkStop: '', minSec: 60, maxSec: 120, dailyLimit: 200, dailyCount: 0, dailyDate: '', favMode: true, favUrl: '', excludeTerms: '', autoBook: false, bookDelaySec: 3, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], profiles: [], activeProfile: '', ntfyTopic: '', running: false };
+  const DEFAULTS = { from: '', to: '', relDays: 0, timeFrom: '', timeTo: '', workFrom: '19:30', workTo: '00:00', lastWorkWarn: '', lastWorkStart: '', lastWorkStop: '', minSec: 60, maxSec: 120, dailyLimit: 200, dailyCount: 0, dailyDate: '', favMode: true, favUrl: '', excludeTerms: '', autoBook: false, bookDelaySec: 3, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], profiles: [], activeProfile: '', ntfyTopic: '', running: false };
   function normalizeCfg(raw) {
     const c = Object.assign({}, DEFAULTS, raw && typeof raw === 'object' ? raw : {});
     c.minSec = Math.max(30, Number(c.minSec) || DEFAULTS.minSec);
@@ -608,12 +620,16 @@
       <div class="hd" id="hd"><span class="dot" id="dot" aria-hidden="true"></span><b>MHRS Takipçi <small id="ver"></small></b><span id="st" role="status" aria-live="polite">durdu</span><button id="tg" type="button" aria-label="Paneli gizle" aria-expanded="true">▶</button></div>
       <div id="bd">
         <div class="card">
-          <div class="ctitle"><span>Tarih Aralığı</span></div>
+          <div class="ctitle"><span>Tarih & Saat Aralığı</span></div>
           <div class="grid2">
             <label class="field">Başlangıç<input type="date" id="from"></label>
             <label class="field">Bitiş<input type="date" id="to"></label>
           </div>
           <div class="chips"><button id="d1" type="button">Yarına kadar</button><button id="d3" type="button">3 gün</button><button id="d5" type="button">5 gün</button><button id="d7" type="button">7 gün</button></div>
+          <div class="grid2">
+            <label class="field">Saat (Baş.)<input type="time" id="timeFrom"></label>
+            <label class="field">Saat (Bit.)<input type="time" id="timeTo"></label>
+          </div>
         </div>
         <div class="card">
           <div class="ctitle"><span>Takip Listesi</span><span class="row"><small id="btnInfo"></small><button id="clrBtn" class="clr" type="button" aria-label="Tüm ara butonlarını temizle" hidden>Temizle</button></span></div>
@@ -640,14 +656,10 @@
           <summary id="advSum">Gelişmiş Ayarlar</summary>
           <div class="adv-body">
             <div class="grid2">
-              <label class="field">Randevu Saati (Baş.)<input type="time" id="timeFrom"></label>
-              <label class="field">Randevu Saati (Bit.)<input type="time" id="timeTo"></label>
-            </div>
-            <div class="grid2">
               <label class="field">Zamanlayıcı (Baş.)<input type="time" id="workFrom"></label>
               <label class="field">Zamanlayıcı (Bit.)<input type="time" id="workTo"></label>
             </div>
-            <div class="row"><button id="wNight" type="button">19:00–09:00</button><button id="clrWork" class="clr" type="button" aria-label="Zamanlayıcıyı kapat" hidden>Kapat ×</button></div>
+            <div class="row"><button id="wNight" type="button">19:30–00:00</button><button id="wOpen" type="button">09:55–10:15</button><button id="clrWork" class="clr" type="button" aria-label="Zamanlayıcıyı kapat" hidden>Kapat ×</button></div>
             <small>Ayarlıysa 30 dk önce uyarır; başlangıçta otomatik başlatır, bitişte durdurur.</small>
             <div class="row between"><small>Kontrol aralığı (sn)</small><span class="row"><input type="number" id="minSec" min="30"> – <input type="number" id="maxSec" min="40"></span></div>
             <div class="row between"><small>Günlük limit (0=yok)</small><span class="row"><small id="dailyInfo"></small><input type="number" id="dailyLimit" min="0" max="2000"></span></div>
@@ -789,7 +801,6 @@
     $('dot').classList.toggle('on', cfg.running);
     $('box').classList.toggle('on', cfg.running);
     const advTags = [];
-    if (cfg.timeFrom || cfg.timeTo) advTags.push(`${cfg.timeFrom || '00:00'}–${cfg.timeTo || '23:59'}`);
     if (cfg.workFrom && cfg.workTo && cfg.workFrom !== cfg.workTo) advTags.push(`⏰${cfg.workFrom}–${cfg.workTo}`);
     if (cfg.dailyLimit > 0) advTags.push(`${dq.used}/${cfg.dailyLimit}`);
     const exclCount = parseExcludeTerms(cfg.excludeTerms).length;
@@ -1097,28 +1108,29 @@
     return null;
   }
 
-  // Eşleşen tarihin tıklanabilir "Randevu Al/Seç" elemanlarını bulur (hariç tutulan hastane/ilçe kartlarını atlar; skipCount ile sıradaki doktora geçer).
-  function findSlotClickable(scope, slot, skipCount = 0) {
+  // Eşleşen tarihlerden herhangi birinin tıklanabilir "Randevu Al/Seç" elemanını döndürür (en erken tarihten başlayarak, hariç tutulanları atlayıp skipCount ile sıradaki doktora geçer).
+  function findSlotEntry(scope, slotOrList, skipCount = 0) {
+    const slotList = Array.isArray(slotOrList) ? slotOrList : (slotOrList ? [slotOrList] : []);
+    if (!slotList.length) return null;
     const exclTerms = parseExcludeTerms(cfg.excludeTerms);
     const hits = [];
     for (const el of scope.querySelectorAll('*')) {
       if (!isVisible(el) || el.closest('#mhrs-takipci-host')) continue;
       const txt = el.textContent || '';
       if (txt.length > 160) continue;
-      if (extractSlots(txt).some((s) => s.iso === slot.iso && (!slot.time || s.time === slot.time))) {
-        hits.push(el);
-      }
+      const found = extractSlots(txt).find((s) => slotList.some((w) => s.iso === w.iso && (!w.time || s.time === w.time)));
+      if (found) hits.push({ el, slot: found });
     }
-    const leaves = hits.filter((el) => !hits.some((other) => other !== el && el.contains(other)));
+    const leaves = hits.filter((h) => !hits.some((other) => other.el !== h.el && h.el.contains(other.el)));
     const targets = [];
     const seen = new Set();
     for (const leaf of leaves) {
       if (exclTerms.length) {
-        const card = leaf.closest && leaf.closest('.ant-list-item, .ant-card, tr, li');
+        const card = leaf.el.closest && leaf.el.closest('.ant-list-item, .ant-card, tr, li');
         if (card && matchesExcludeTerms(card.innerText || '', exclTerms)) continue;
       }
-      let node = leaf;
-      let chosen = leaf;
+      let node = leaf.el;
+      let chosen = leaf.el;
       for (let i = 0; node && i < 6; i++, node = node.parentElement) {
         if (i > 0 && extractSlots(node.textContent || '').length > 1) break;
         const b = [...node.querySelectorAll(CLICKABLE)].filter(isVisible).find((x) => /^(randevu\s*al|seç|randevuyu\s*seç|al)$/i.test(labelOf(x)));
@@ -1127,10 +1139,16 @@
       }
       if (!seen.has(chosen)) {
         seen.add(chosen);
-        targets.push(chosen);
+        targets.push({ el: chosen, slot: leaf.slot });
       }
     }
+    targets.sort((a, b) => (a.slot.iso + a.slot.time).localeCompare(b.slot.iso + b.slot.time));
     return targets[skipCount] || null;
+  }
+
+  function findSlotClickable(scope, slotOrList, skipCount = 0) {
+    const entry = findSlotEntry(scope, slotOrList, skipCount);
+    return entry ? entry.el : null;
   }
 
   const DIALOG_SEL = '[role="dialog"],[aria-modal="true"],.ant-modal,.ant-modal-wrap,.modal,mat-dialog-container,.cdk-overlay-container';
@@ -1293,6 +1311,14 @@
       await settle(200, 1000);
     }
     return false;
+  }
+
+  function findNextPaginationBtn() {
+    const li = document.querySelector('.ant-pagination-next:not(.ant-pagination-disabled)');
+    if (!li || !isVisible(li) || li.getAttribute('aria-disabled') === 'true' || li.closest('#mhrs-takipci-host')) return null;
+    const btn = li.querySelector('button, a') || li;
+    if (!isVisible(btn) || isDisabledEl(btn)) return null;
+    return btn;
   }
 
   // Sonuç ekranından Favoriler / arama ekranına dönmek için MHRS geri okunu bulur.
@@ -1581,11 +1607,11 @@
     } else {
       const elapsedMin = sessionStartAt > 0 ? (Date.now() - sessionStartAt) / 60000 : 0;
       const breakDue = sessionChecks >= nextBreakAt;
-      const pace = nextCheckDelayMs(cfg.minSec, cfg.maxSec, sessionChecks, backoff, Math.random, breakDue, elapsedMin);
+      const pace = nextCheckDelayMs(cfg.minSec, cfg.maxSec, sessionChecks, backoff, Math.random, breakDue, elapsedMin, dq.used, new Date().getHours());
       delay = pace.delayMs;
       isBreak = pace.isBreak;
       if (isBreak) {
-        nextBreakAt = sessionChecks + randInt(15, 22);
+        nextBreakAt = sessionChecks + randInt(12, 18);
       }
       if (pace.paceMult > lastPaceMult) {
         lastPaceMult = pace.paceMult;
@@ -1772,8 +1798,10 @@
     return extractHospitalName('', fallback);
   }
 
-  async function tryBook(scope, slot, detail = '', notifyOnly = false, skipCount = 0, fallbackHospital = '') {
-    const el = findSlotClickable(scope, slot, skipCount);
+  async function tryBook(scope, slotOrList, detail = '', notifyOnly = false, skipCount = 0, fallbackHospital = '') {
+    const entry = findSlotEntry(scope, slotOrList, skipCount);
+    const el = entry ? entry.el : null;
+    const slot = (entry && entry.slot) || (Array.isArray(slotOrList) ? slotOrList[0] : slotOrList);
     if (!el) {
       if (skipCount > 0) return '__NO_MORE__';
       notify('MHRS: randevu açıldı!', detail || fmt(slot), { priority: 'high', tags: 'calendar,bell' }); alarm();
@@ -1870,7 +1898,8 @@
 
       // Gerçek müsait tarih + saat + hastane + hekim doğrulandı; şimdi bildirim + alarm ver.
       pickedTime = pickedSlot ? (extractMinuteTime(labelOf(pickedSlot)) || labelOf(pickedSlot)) : (slot.time || '');
-      const dateStr = fmt({ iso: slot.iso, time: '' });
+      const confirmedIso = (validDates.length && validDates[0].iso) ? validDates[0].iso : slot.iso;
+      const dateStr = fmt({ iso: confirmedIso, time: '' });
       matchBody = formatMatchNotification({
         hospital: pageHospital,
         doctor: pageDoctor,
@@ -2042,35 +2071,59 @@
     const list = matches.slice(0, 5).map(fmt).join(', ');
     const detail = targetName ? `${targetName}: ${list}` : list;
     clearTimeout(timer);
-    if (parseExcludeTerms(cfg.excludeTerms).length && !findSlotClickable(scope, matches[0])) {
-      log('Eşleşen kartlar hariç tutulan kurum/hekimlere ait; devam ediliyor.');
-      await returnToSearchScreen();
-      const sum = `Son kontrol: ${fmtHM(Date.now())} · hariç tutulanlar atlandı`;
-      setStatus(sum);
-      schedule(false, sum);
-      return;
-    }
-    const needsHourCheck = !!(cfg.autoBook || ((cfg.timeFrom || cfg.timeTo) && !matches[0].time) || findSlotClickable(scope, matches[0]));
+    const hasExcl = parseExcludeTerms(cfg.excludeTerms).length > 0;
+    const needsHourCheck = !!(cfg.autoBook || ((cfg.timeFrom || cfg.timeTo) && !matches[0].time) || findSlotClickable(scope, matches) || hasExcl);
     if (needsHourCheck) {
       log(`Tarih eşleşti (${detail}); saat/müsaitlik doğrulanıyor…`);
       let reason = '__RESUME__';
-      for (let docTry = 0; docTry < 8; docTry++) {
-        busySince = Date.now();
+      let pageMatches = matches;
+      for (let pageTry = 0; pageTry < 5; pageTry++) {
         if (!cfg.running) return;
-        const curScope = getScope();
-        reason = await tryBook(curScope, matches[0], detail, !cfg.autoBook, docTry, fallbackHospital);
-        if (reason === '__NO_MORE__') { reason = '__RESUME__'; break; }
-        if (reason !== '__RESUME__') break;
-        // İlk doktorda seçili saat aralığında boşluk yoksa bir geriye dönüp sıradaki doktora bak (en fazla 8 doktor).
-        const backBtn = findBackButton();
-        if (backBtn) {
-          await humanPause(800, 2100);
-          backBtn.click();
-          await waitFor(() => !isLoadingSpinnerVisible() && !!findSlotClickable(getScope(), matches[0], docTry + 1), 4500);
-          await settle(400, 2000);
-        } else {
-          break;
+        const pageScope = getScope();
+        if (pageTry > 0) {
+          const pSlots = extractSlots(stripAltHospitalText(pageScope.innerText || ''));
+          let pMatches = filterSlots(pSlots, cfg.from || todayISO(), cfg.to, cfg.timeFrom, cfg.timeTo);
+          if (!pMatches.length && (cfg.timeFrom || cfg.timeTo)) {
+            const pDateOnly = filterSlots(pSlots, cfg.from || todayISO(), cfg.to);
+            if (pDateOnly.length) pMatches = pDateOnly.map((s) => ({ iso: s.iso, time: '' }));
+          }
+          if (!pMatches.length) break;
+          pageMatches = pMatches;
         }
+        if (findSlotClickable(pageScope, pageMatches)) {
+          for (let docTry = 0; docTry < 8; docTry++) {
+            busySince = Date.now();
+            if (!cfg.running) return;
+            const curScope = getScope();
+            reason = await tryBook(curScope, pageMatches, detail, !cfg.autoBook, docTry, fallbackHospital);
+            if (reason === '__NO_MORE__') { reason = '__RESUME__'; break; }
+            if (reason !== '__RESUME__') break;
+            // İlk doktorda seçili saat aralığında boşluk yoksa bir geriye dönüp sıradaki doktora bak (en fazla 8 doktor).
+            const backBtn = findBackButton();
+            if (backBtn) {
+              await humanPause(800, 2100);
+              backBtn.click();
+              await waitFor(() => !isLoadingSpinnerVisible() && !!findSlotClickable(getScope(), pageMatches, docTry + 1), 4500);
+              await settle(400, 2000);
+            } else {
+              break;
+            }
+          }
+        } else if (hasExcl) {
+          log(`Sayfa ${pageTry + 1}: eşleşen kartlar hariç tutulan kurumlara ait.`);
+        }
+        if (reason !== '__RESUME__') break;
+        // Akıllı sayfalama: yalnızca mevcut sayfadaki son tarih hâlâ bitiş aralığının içindeyse sonraki sayfaya geç.
+        const afterScope = getScope();
+        const pageAllSlots = extractSlots(stripAltHospitalText(afterScope.innerText || ''));
+        const nextBtn = shouldAdvancePage(pageAllSlots, cfg.to) ? findNextPaginationBtn() : null;
+        if (!nextBtn) break;
+        if (nextBtn.scrollIntoView) nextBtn.scrollIntoView({ block: 'center' });
+        await humanPause(400, 1000);
+        nextBtn.click();
+        log(`Sonraki sonuç sayfasına geçiliyor (${pageTry + 2}. sayfa)…`);
+        await waitFor(() => !isLoadingSpinnerVisible(), 8000, 150);
+        await settle(350, 1800);
       }
       if (reason === '__RESUME__' && cfg.running) {
         await returnToSearchScreen();
@@ -2340,7 +2393,8 @@
   };
   ['from', 'to'].forEach((id) => $(id).addEventListener('change', () => { cfg.relDays = 0; readCfg(); }));
   ['timeFrom', 'timeTo', 'workFrom', 'workTo', 'minSec', 'maxSec', 'dailyLimit', 'favMode', 'auto', 'bookDelay', 'excludeTerms', 'ntfy'].forEach((id) => $(id).addEventListener('change', readCfg));
-  $('wNight').addEventListener('click', () => { cfg.lastWorkStart = ''; cfg.lastWorkStop = ''; $('workFrom').value = '19:00'; $('workTo').value = '09:00'; readCfg(); log('Zamanlayıcı ayarlandı: 19:00–09:00.'); });
+  $('wNight').addEventListener('click', () => { cfg.lastWorkStart = ''; cfg.lastWorkStop = ''; $('workFrom').value = '19:30'; $('workTo').value = '00:00'; readCfg(); log('Zamanlayıcı ayarlandı: 19:30–00:00.'); });
+  $('wOpen').addEventListener('click', () => { cfg.lastWorkStart = ''; cfg.lastWorkStop = ''; $('workFrom').value = '09:55'; $('workTo').value = '10:15'; readCfg(); log('Zamanlayıcı ayarlandı: 09:55–10:15.'); });
   $('clrWork').addEventListener('click', () => { $('workFrom').value = ''; $('workTo').value = ''; readCfg(); log('Zamanlayıcı kapatıldı.'); });
   $('resetAdv').addEventListener('click', () => {
     if (!window.confirm('Sıklık, günlük limit, saat ve zamanlayıcı ayarları varsayılana döndürülsün mü? (Kayıtlı profillerin, favori listen ve günlük sayacın korunur.)')) return;
@@ -2348,7 +2402,7 @@
     cfg.maxSec = DEFAULTS.maxSec;
     cfg.dailyLimit = DEFAULTS.dailyLimit;
     cfg.timeFrom = ''; cfg.timeTo = '';
-    cfg.workFrom = ''; cfg.workTo = '';
+    cfg.workFrom = DEFAULTS.workFrom; cfg.workTo = DEFAULTS.workTo;
     cfg.scopeSel = '';
     cfg.favMode = DEFAULTS.favMode;
     cfg.autoBook = DEFAULTS.autoBook;
