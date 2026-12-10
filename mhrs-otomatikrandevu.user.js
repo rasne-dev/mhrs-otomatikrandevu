@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.4.9
+// @version      0.5.0
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -225,16 +225,24 @@
     return { today, used, limit: lim, reached, msUntilMidnight };
   }
 
-  // Uzun süreli takipte insan benzeri ritim: her ~12–18 kontrolde 6–10 dk mola; süre uzadıkça aralık kademeli genişler (20+ → 2x, 45+ → 3x, 80+ → 4x).
-  function nextCheckDelayMs(minSec, maxSec, sessionChecks, backoff = 1, rnd = Math.random, breakDue = false) {
-    const MAX_MS = 15 * 60 * 1000;
+  // Çalışma süresine göre insan benzeri ritim:
+  // İlk 15 dk daha kısa rastgele aralık (min 30 sn); 15–45 dk normal (1x); 45–90 dk 1.5x; 90–180 dk 2x; 3+ saat 2.5x.
+  // 15 dk sonrası her ~15–22 kontrolde kademeli dinlenme molası: 15–60 dk → 3–5 dk, 1–3 saat → 5–8 dk, 3+ saat → 6–10 dk.
+  function nextCheckDelayMs(minSec, maxSec, sessionChecks, backoff = 1, rnd = Math.random, breakDue = false, elapsedMin = 0) {
+    const MAX_MS = 10 * 60 * 1000;
     const checks = Math.max(0, Math.floor(Number(sessionChecks) || 0));
-    const paceMult = checks >= 80 ? 4 : checks >= 45 ? 3 : checks >= 20 ? 2 : 1;
-    if ((breakDue || (checks > 0 && checks % 15 === 0 && breakDue !== false)) && backoff === 1) {
-      const breakSec = randInt(360, 600, rnd);
+    const mins = Math.max(0, Number(elapsedMin) || 0);
+    const byTime = mins >= 180 ? 2.5 : mins >= 90 ? 2 : mins >= 45 ? 1.5 : 1;
+    const byChecks = checks >= 90 ? 2.5 : checks >= 55 ? 2 : checks >= 30 ? 1.5 : 1;
+    const paceMult = Math.max(byTime, byChecks);
+    const early = mins < 15 && checks < 15;
+    if (!early && (breakDue || (checks > 0 && checks % 18 === 0 && breakDue !== false)) && backoff === 1) {
+      const breakSec = mins >= 180 ? randInt(360, 600, rnd) : mins >= 60 ? randInt(300, 480, rnd) : randInt(180, 300, rnd);
       return { delayMs: Math.min(breakSec * 1000, MAX_MS), isBreak: true, paceMult };
     }
-    const baseSec = randInt(minSec, maxSec, rnd);
+    const effMin = early ? Math.max(30, Math.round(minSec * 0.65)) : Math.max(30, minSec);
+    const effMax = early ? Math.max(effMin + 15, Math.round(maxSec * 0.7)) : Math.max(effMin + 10, maxSec);
+    const baseSec = randInt(effMin, effMax, rnd);
     const delayMs = Math.min(Math.round(baseSec * 1000 * paceMult * backoff), MAX_MS);
     return { delayMs, isBreak: false, paceMult };
   }
@@ -399,7 +407,7 @@
 
   if (document.getElementById('mhrs-takipci-host')) return;
 
-  let timer = null, tickTimer = null, nextAt = 0, backoff = 1, busy = false, busySince = 0, cancelBook = false, origTitle = null, cancelActivePick = null, targetIdx = 0, targetQueue = [], waitingOffline = false, sessionChecks = 0, nextBreakAt = randInt(12, 18), lastPaceMult = 1, cooldownUntil = 0, rateLimitHits = 0, pendingMatchDecision = null, awaitingMatchDecision = false;
+  let timer = null, tickTimer = null, nextAt = 0, backoff = 1, busy = false, busySince = 0, cancelBook = false, origTitle = null, cancelActivePick = null, targetIdx = 0, targetQueue = [], waitingOffline = false, sessionChecks = 0, sessionStartAt = 0, nextBreakAt = randInt(15, 22), lastPaceMult = 1, cooldownUntil = 0, rateLimitHits = 0, pendingMatchDecision = null, awaitingMatchDecision = false;
   const logLines = [];
   const sleep = (ms) => (window.__nativeDelay ? window.__nativeDelay(ms) : new Promise((r) => setTimeout(r, ms)));
   const humanPause = (minMs = 700, maxMs = 1900) => sleep(randInt(minMs, maxMs));
@@ -1183,9 +1191,13 @@
   }
 
   function findHamburgerMenuBtn() {
-    const icon = document.querySelector('header .anticon-menu, header [data-icon="menu"], .ant-layout-header .anticon-menu, .ant-layout-header [data-icon="menu"], .anticon-menu, [data-icon="menu"]');
-    if (icon) {
-      const target = icon.closest(CLICKABLE) || icon.parentElement || icon;
+    const direct = document.querySelector(
+      'header .anticon-menu, header [data-icon="menu"], .ant-layout-header .anticon-menu, .ant-layout-header [data-icon="menu"], .anticon-menu, [data-icon="menu"], ' +
+      'button[aria-label*="menü" i], button[aria-label*="menu" i], [role="button"][aria-label*="menü" i], [role="button"][aria-label*="menu" i], ' +
+      'img[src*="menu" i], img[alt*="menü" i], img[alt*="menu" i], [class*="hamburger" i], [class*="menu-btn" i], [class*="menuBtn" i], [class*="menuIcon" i]'
+    );
+    if (direct && !direct.closest('#mhrs-takipci-host')) {
+      const target = direct.closest(CLICKABLE) || direct.parentElement || direct;
       if (isVisible(target) && !target.closest('#mhrs-takipci-host')) return target;
     }
     const byText = [...document.querySelectorAll('header button, header [role="button"], header div, header span, .ant-layout-header button, .ant-layout-header [role="button"], .ant-layout-header div, .ant-layout-header span, button, a, [role="button"], div, span')].find((b) => {
@@ -1196,8 +1208,31 @@
         return r.top >= 0 && r.top < 160;
       } catch (e) { return true; }
     }) || null;
-    if (!byText) return null;
-    return byText.closest(CLICKABLE) || byText.parentElement || byText;
+    if (byText) return byText.closest(CLICKABLE) || byText.parentElement || byText;
+
+    // Yedek: MHRS üst çubuğunun en sağ köşesindeki menü ikonu (SVG/IMG metinsiz çizilmişse).
+    const vw = window.innerWidth || document.documentElement.clientWidth || 360;
+    let best = null;
+    let bestRight = -1;
+    const topNodes = document.querySelectorAll('header button, header a, header [role="button"], header svg, header img, .ant-layout-header button, .ant-layout-header a, .ant-layout-header svg, .ant-layout-header img, button, a, [role="button"], svg, img');
+    for (const el of topNodes) {
+      if (!isVisible(el) || el.closest('#mhrs-takipci-host')) continue;
+      let r;
+      try { r = el.getBoundingClientRect(); } catch (e) { continue; }
+      if (r.top < 0 || r.top > 120 || r.bottom > 150) continue;
+      if (r.width < 16 || r.width > 120 || r.height < 16 || r.height > 100) continue;
+      if (r.right < vw - 95) continue;
+      const cand = el.closest(CLICKABLE) || el.parentElement || el;
+      if (!cand || cand.closest('#mhrs-takipci-host')) continue;
+      let cr = r;
+      try { cr = cand.getBoundingClientRect(); } catch (e) { /* yoksay */ }
+      if (cr.width > 140 || cr.height > 110) continue;
+      if (cr.right > bestRight) {
+        bestRight = cr.right;
+        best = cand;
+      }
+    }
+    return best;
   }
 
   function clickWithFallback(el) {
@@ -1230,7 +1265,10 @@
       let fav = findFavoritesLink();
       if (!fav) {
         const menuBtn = findHamburgerMenuBtn();
-        if (!menuBtn) return false;
+        if (!menuBtn) {
+          if (!forStartup) log('Ana sayfada MENÜ butonu bulunamadı.');
+          return false;
+        }
         await humanPause(700, 1700);
         menuBtn.click();
         fav = await waitFor(findFavoritesLink, 2000);
@@ -1238,8 +1276,15 @@
           clickWithFallback(menuBtn);
           fav = await waitFor(findFavoritesLink, 2500);
         }
+        if (!fav && menuBtn.firstElementChild) {
+          clickWithFallback(menuBtn.firstElementChild);
+          fav = await waitFor(findFavoritesLink, 2000);
+        }
       }
-      if (!fav) return false;
+      if (!fav) {
+        if (!forStartup) log('MENÜ açıldı ancak Favorilerim bağlantısı bulunamadı.');
+        return false;
+      }
       await humanPause(650, 1600);
       fav.click();
       await sleep(300);
@@ -1281,14 +1326,15 @@
     } else if (dq.reached) {
       delay = Math.min(dq.msUntilMidnight, 10 * 60 * 1000);
     } else if (first) {
-      delay = 4000;
+      delay = randInt(3000, 5000);
     } else {
+      const elapsedMin = sessionStartAt > 0 ? (Date.now() - sessionStartAt) / 60000 : 0;
       const breakDue = sessionChecks >= nextBreakAt;
-      const pace = nextCheckDelayMs(cfg.minSec, cfg.maxSec, sessionChecks, backoff, Math.random, breakDue);
+      const pace = nextCheckDelayMs(cfg.minSec, cfg.maxSec, sessionChecks, backoff, Math.random, breakDue, elapsedMin);
       delay = pace.delayMs;
       isBreak = pace.isBreak;
       if (isBreak) {
-        nextBreakAt = sessionChecks + randInt(12, 18);
+        nextBreakAt = sessionChecks + randInt(15, 22);
       }
       if (pace.paceMult > lastPaceMult) {
         lastPaceMult = pace.paceMult;
@@ -1323,7 +1369,7 @@
 
   function stop(reason) {
     cfg.running = false; save();
-    clearTimeout(timer); backoff = 1; waitingOffline = false; sessionChecks = 0; nextBreakAt = randInt(12, 18); lastPaceMult = 1; targetQueue = []; cooldownUntil = 0; rateLimitHits = 0;
+    clearTimeout(timer); backoff = 1; waitingOffline = false; sessionChecks = 0; sessionStartAt = 0; nextBreakAt = randInt(15, 22); lastPaceMult = 1; targetQueue = []; cooldownUntil = 0; rateLimitHits = 0;
     cancelBook = true;
     pendingMatchDecision = null;
     awaitingMatchDecision = false;
@@ -1832,7 +1878,7 @@
         if (!cfg.running) return;
         const btn = findSearchButton(activeTarget);
         if (!btn) {
-          backoff = Math.min(backoff * 2, 8);
+          backoff = Math.min(backoff * 2, 2);
           log(`${prefix}Ara butonu bulunamadı. Favoriler ekranında ol ya da "Ara butonu ekle" kullan.`);
           advanceTarget();
           return schedule();
@@ -2103,7 +2149,7 @@
   setCollapsed(window.innerWidth <= 640 || isLoginScreen());
 
   function startTracking(fromScheduler = false) {
-    cfg.running = true; save(); render();
+    cfg.running = true; sessionStartAt = Date.now(); save(); render();
     if (window.AndroidBridge && window.AndroidBridge.setTracking) {
       try { window.AndroidBridge.setTracking(true); } catch (e) { /* yoksay */ }
     }
@@ -2232,6 +2278,7 @@
   checkWorkSchedule();
   log('Hazır. En sorunsuz yöntem: Favoriler ekranında "+ Favori / Ara butonu ekle" ile ilgili "Randevu Al" butonunu ekle, sonra Takibi Başlat.');
   if (cfg.running) {
+    sessionStartAt = Date.now();
     if (window.AndroidBridge && window.AndroidBridge.setTracking) {
       try { window.AndroidBridge.setTracking(true); } catch (e) { /* yoksay */ }
     }

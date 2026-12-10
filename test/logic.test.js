@@ -109,26 +109,36 @@ assert.equal(dqHit.reached, true);
 assert.equal(dqHit.msUntilMidnight > 59 * 60 * 1000, true);
 assert.equal(dailyQuotaState(300, '2026-12-07', 300, dNow).used, 0); // ertesi gün sıfırlanır
 assert.equal(dailyQuotaState(500, '2026-12-08', 0, dNow).reached, false); // 0 = sınırsız
-// dinlenme molası ve uzun oturum yavaşlatma + karıştırılmış hedef sırası
+// dinlenme molası ve çalışma süresine göre kademeli tempo + karıştırılmış hedef sırası
 const shuf = shuffleIndices(4, () => 0.25);
 assert.deepEqual([...shuf].sort((a, b) => a - b), [0, 1, 2, 3]);
-const pNormal = nextCheckDelayMs(60, 120, 5, 1, () => 0, false);
+const pEarly = nextCheckDelayMs(60, 120, 3, 1, () => 0, false, 2);
+assert.equal(pEarly.isBreak, false);
+assert.equal(pEarly.paceMult, 1);
+assert.equal(pEarly.delayMs, 39 * 1000); // ilk 15 dk daha kısa aralık (~39-84 sn)
+const pNormal = nextCheckDelayMs(60, 120, 16, 1, () => 0, false, 20);
 assert.equal(pNormal.isBreak, false);
 assert.equal(pNormal.paceMult, 1);
 assert.equal(pNormal.delayMs, 60 * 1000);
-const pBreak = nextCheckDelayMs(60, 120, 14, 1, () => 0, true);
+const pBreak = nextCheckDelayMs(60, 120, 18, 1, () => 0, true, 25);
 assert.equal(pBreak.isBreak, true);
-assert.equal(pBreak.delayMs, 360 * 1000);
-const pMid = nextCheckDelayMs(60, 120, 22, 1, () => 0, false);
+assert.equal(pBreak.delayMs, 180 * 1000); // 15-60 dk: 3-5 dk mola
+const pBreakMid = nextCheckDelayMs(60, 120, 36, 1, () => 0, true, 75);
+assert.equal(pBreakMid.isBreak, true);
+assert.equal(pBreakMid.delayMs, 300 * 1000); // 1-3 saat: 5-8 dk mola
+const pBreakLong = nextCheckDelayMs(60, 120, 54, 1, () => 0, true, 190);
+assert.equal(pBreakLong.isBreak, true);
+assert.equal(pBreakLong.delayMs, 360 * 1000); // 3+ saat: 6-10 dk mola
+const pMid = nextCheckDelayMs(60, 120, 20, 1, () => 0, false, 50);
 assert.equal(pMid.isBreak, false);
-assert.equal(pMid.paceMult, 2);
-assert.equal(pMid.delayMs, 120 * 1000);
-const pLong = nextCheckDelayMs(60, 120, 50, 1, () => 0, false);
-assert.equal(pLong.paceMult, 3);
-assert.equal(pLong.delayMs, 180 * 1000);
-const pVeryLong = nextCheckDelayMs(60, 120, 85, 1, () => 0, false);
-assert.equal(pVeryLong.paceMult, 4);
-assert.equal(pVeryLong.delayMs, 240 * 1000);
+assert.equal(pMid.paceMult, 1.5);
+assert.equal(pMid.delayMs, 90 * 1000);
+const pLong = nextCheckDelayMs(60, 120, 30, 1, () => 0, false, 100);
+assert.equal(pLong.paceMult, 2);
+assert.equal(pLong.delayMs, 120 * 1000);
+const pVeryLong = nextCheckDelayMs(60, 120, 40, 1, () => 0, false, 190);
+assert.equal(pVeryLong.paceMult, 2.5);
+assert.equal(pVeryLong.delayMs, 150 * 1000);
 // RNDS1000 kademeli dinlenme süresi
 assert.equal(rateLimitCooldownMs(1), 60 * 60 * 1000);
 assert.equal(rateLimitCooldownMs(2), 120 * 60 * 1000);
