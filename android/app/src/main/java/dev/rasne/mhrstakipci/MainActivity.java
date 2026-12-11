@@ -262,7 +262,17 @@ public class MainActivity extends Activity {
             webContainer.removeView(webView);
         }
         WebHolder.clearActivityContext(getApplicationContext());
+        // Takip sürüyorsa WebView pencereden ayrılsa da duraklatılmasın.
+        if (WebHolder.isTrackingActive() && webView != null) {
+            webView.onResume();
+            webView.resumeTimers();
+        }
         super.onDestroy();
+    }
+
+    // WebHolder WebView'i yeniden kurduğunda yeni örneği ekrana bağlar.
+    public void reattachWebView() {
+        attachWebView();
     }
 
     private void attachWebView() {

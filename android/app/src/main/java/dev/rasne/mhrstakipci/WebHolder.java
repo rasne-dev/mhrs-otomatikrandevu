@@ -17,10 +17,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.View;
+import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.JsResult;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -58,6 +60,12 @@ public final class WebHolder {
     private static volatile long nextTickElapsedAt = 0L;
     private static Runnable pendingScheduleCheck = null;
     private static String lastNotifText = "";
+    // JS "kalp atışı": tick'e cevap gelmezse sayfayı yenile, o da olmazsa WebView'i sıfırdan kur.
+    private static long jsTickToken = 0L;
+    private static long jsAckedToken = 0L;
+    private static int jsMissStrikes = 0;
+    private static int reloadFailStrikes = 0;
+    private static long lastRecreateAt = 0L;
     private static WeakReference<MainActivity> hostActivityRef = new WeakReference<>(null);
 
     private WebHolder() {}
@@ -211,9 +219,76 @@ public final class WebHolder {
             webView.loadUrl(MHRS_URL);
             return;
         }
-        webView.onResume();
-        webView.resumeTimers();
-        webView.evaluateJavascript("window.__mhrsTick && window.__mhrsTick();", null);
+        final WebView wv = webView;
+        wv.onResume();
+        wv.resumeTimers();
+        final long token = ++jsTickToken;
+        // Fonksiyon varsa çağırır ve 1 döndürür; yoksa 0. Renderer ölü/donmuşsa callback hiç gelmez.
+        wv.evaluateJavascript(
+                "(typeof window.__mhrsTick==='function')?(window.__mhrsTick(),1):0",
+                value -> {
+                    if ("1".equals(value)) {
+                        if (token > jsAckedToken) jsAckedToken = token;
+                        jsMissStrikes = 0;
+                        reloadFailStrikes = 0;
+                    } else {
+                        if (token > jsAckedToken) jsAckedToken = token;
+                        onJsMiss(wv);
+                    }
+                });
+        mainHandler.postDelayed(() -> {
+            if (jsAckedToken < token && trackingActive && webView == wv) {
+                jsAckedToken = token;
+                onJsMiss(wv);
+            }
+        }, 20_000L);
+    }
+
+    private static void onJsMiss(WebView wv) {
+        if (!trackingActive || webView == null || webView != wv) return;
+        jsMissStrikes++;
+        if (jsMissStrikes < 2) return;
+        jsMissStrikes = 0;
+        reloadFailStrikes++;
+        if (reloadFailStrikes >= 3) {
+            reloadFailStrikes = 0;
+            recreateWebView();
+        } else {
+            mainFrameFailed = false;
+            webView.loadUrl(MHRS_URL);
+        }
+        if (appContextRef != null) {
+            TrackerService.updateStatus(appContextRef, "Sayfa yanıt vermedi, yeniden yükleniyor…");
+        }
+    }
+
+    // WebView'i tamamen yok edip yeniden kurar (renderer çöktüğünde veya sayfa üst üste yanıt vermediğinde).
+    private static void recreateWebView() {
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastRecreateAt < 5_000L) {
+            mainHandler.postDelayed(WebHolder::recreateWebView, 5_000L);
+            return;
+        }
+        lastRecreateAt = now;
+        final MainActivity act = hostActivityRef.get();
+        final Context base = act != null && !act.isFinishing() ? act : appContextRef;
+        if (base == null) return;
+        WebView old = webView;
+        webView = null;
+        mainFrameFailed = false;
+        jsMissStrikes = 0;
+        if (old != null) {
+            try {
+                ViewGroup p = (ViewGroup) old.getParent();
+                if (p != null) p.removeView(old);
+                old.destroy();
+            } catch (Exception ignored) {
+            }
+        }
+        getOrCreate(base);
+        if (act != null && !act.isFinishing()) {
+            act.reattachWebView();
+        }
     }
 
     public static void nudgeIfDue() {
@@ -309,6 +384,8 @@ public final class WebHolder {
                 super.onWindowVisibilityChanged(visibility);
             }
         };
+        // Arayüz görünmezken (Activity yok edilmiş/arka plan) de renderer'ı "önemli" tut; sistem öldürmesin/dondurmasın.
+        webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
         webView.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
         webView.setFocusable(true);
         webView.setFocusableInTouchMode(true);
@@ -376,7 +453,20 @@ public final class WebHolder {
                 super.onReceivedError(view, request, error);
                 if (request != null && request.isForMainFrame()) {
                     mainFrameFailed = true;
+                } else if (request != null && request.getUrl() != null
+                        && request.getUrl().toString().contains("-chunk.js")) {
+                    // MHRS'nin JS parçası yüklenemedi: sayfa bozuk kalır; sonraki tick'te yeniden yükle.
+                    mainFrameFailed = true;
                 }
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                // Renderer çöktü/öldürüldü: true dönmezsek uygulama da çöker. WebView'i yeniden kur.
+                mainHandler.post(() -> {
+                    if (view == webView) recreateWebView();
+                });
+                return true;
             }
         });
 

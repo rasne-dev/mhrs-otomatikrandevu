@@ -1,6 +1,6 @@
 // Saf mantık testleri: node test/logic.test.js
 const assert = require('node:assert/strict');
-const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, extractDoctorName, parseExcludeTerms, matchesExcludeTerms, formatMatchNotification, isFavoritesLinkText, isMenuBtnText, computeMhrsFilterBuckets, matchMhrsFilterBucket, shouldAdvancePage } = require('../mhrs-otomatikrandevu.user.js');
+const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isAppErrorText, appErrorReloadPlan, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, multiWorkScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, extractDoctorName, parseExcludeTerms, matchesExcludeTerms, formatMatchNotification, isFavoritesLinkText, isMenuBtnText, computeMhrsFilterBuckets, matchMhrsFilterBucket, shouldAdvancePage } = require('../mhrs-otomatikrandevu.user.js');
 
 // tarih biçimleri
 assert.deepEqual(extractSlots('Randevu: 12.12.2026 09:30'), [{ iso: '2026-12-12', time: '09:30' }]);
@@ -58,6 +58,15 @@ assert.deepEqual(extractSlots(stripAltHospitalText(tabBarPage)), [{ iso: '2026-1
 assert.equal(isRateLimitText('Belirli bir süre içerisinde hayatın olağan akışına aykırı bir şekilde çok fazla randevu sorgulaması yaptınız. Lütfen randevu işleminize Alo 182 hattı arayarak devam ediniz. (RNDS1000)'), true);
 assert.equal(isRateLimitText('Çok fazla istek gönderildi'), true);
 assert.equal(isRateLimitText('Aradığınız kriterlerde uygun randevu bulunamamıştır. (RND4023)'), false);
+// MHRS hata ekranı / chunk hatası
+assert.equal(isAppErrorText('Beklenmeyen hata ile karşılaşılmıştır. Yaptığınız işlemin adımları ve ekran görüntüsü ile birlikte mhrsyardim@saglik.gov.tr adresine mail atınız.'), true);
+assert.equal(isAppErrorText('Loading chunk 9 failed. (timeout: https://mhrs.gov.tr/vatandas/vatandas-9-chunk.js?t=1)'), true);
+assert.equal(isAppErrorText('Aradığınız kriterlerde uygun randevu bulunamamıştır. (RND4023)'), false);
+assert.equal(isAppErrorText(''), false);
+assert.equal(appErrorReloadPlan([], 1000000).reload, true);
+assert.equal(appErrorReloadPlan([999000, 998000, 997000], 1000000).reload, true);
+assert.equal(appErrorReloadPlan([999000, 998000, 997000, 996000], 1000000).reload, false);
+assert.equal(appErrorReloadPlan([1, 2, 3, 4, 5], 1000000).reload, true); // eski kayıtlar sayılmaz
 // saat aralığı filtresi (saat bilgisi olmayan slotlar korunur)
 const ts = extractSlots('10.12.2026 08:15 · 10.12.2026 09:30 · 10.12.2026 14:00 · 11.12.2026');
 assert.deepEqual(filterSlots(ts, '2026-12-10', '2026-12-11', '08:30', '12:00').map(fmt), ['10.12.2026 09:30', '11.12.2026']);
@@ -205,4 +214,16 @@ assert.equal(formatMatchNotification({ hospital: 'ATAŞEHİR ADSH', doctor: 'SER
 assert.equal(shouldAdvancePage([{ iso: '2026-12-11', time: '' }, { iso: '2026-12-15', time: '' }], '2026-12-17'), true);
 assert.equal(shouldAdvancePage([{ iso: '2026-12-11', time: '' }, { iso: '2026-12-21', time: '' }], '2026-12-17'), false);
 assert.equal(shouldAdvancePage([], '2026-12-17'), false);
+// çoklu zamanlayıcı durumu (19:30–00:00 ve 09:55–10:15 birlikte)
+const mwList = [{ from: '19:30', to: '00:00' }, { from: '09:55', to: '10:15' }];
+const mwMorn = multiWorkScheduleState(mwList, new Date(2026, 11, 11, 10, 0, 0));
+assert.equal(mwMorn.enabled, true);
+assert.equal(mwMorn.inside, true);
+assert.equal(mwMorn.active.label, '09:55–10:15');
+const mwPre = multiWorkScheduleState(mwList, new Date(2026, 11, 11, 19, 10, 0));
+assert.equal(mwPre.inside, false);
+assert.equal(mwPre.preWarn.from, '19:30');
+const mwEnd = multiWorkScheduleState(mwList, new Date(2026, 11, 11, 10, 20, 0));
+assert.equal(mwEnd.inside, false);
+assert.equal(mwEnd.justEnded.to, '10:15');
 console.log('Tüm testler geçti');
