@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.5.9
+// @version      0.6.0
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -1756,12 +1756,15 @@
       pushNativeStatus(`Kısıtlama dinlenmesi · ~${fmtHM(cooldownUntil)}`);
     } else if (dq.reached) {
       setStatus(`günlük limit doldu (${dq.used}/${dq.limit})`);
+      pushNativeStatus(`Günlük limit doldu (${dq.used}/${dq.limit})`);
     } else if (isBreak) {
       pushNativeStatus(`Dinlenme molası · Sonraki ~${fmtHM(nextAt)}`);
     } else if (summary) {
       pushNativeStatus(`${summary} · Sonraki ~${fmtHM(nextAt)}`);
     } else if (first) {
       pushNativeStatus(`Başladı · İlk kontrol ~${fmtHM(nextAt)}`);
+    } else {
+      pushNativeStatus(`Son kontrol: ${fmtHM(Date.now())} · Sonraki ~${fmtHM(nextAt)}`);
     }
     if (window.AndroidBridge && window.AndroidBridge.scheduleNext) {
       try {

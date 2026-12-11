@@ -521,15 +521,22 @@ public class MainActivity extends Activity {
                         continue;
                     }
                     if (code == 200) {
+                        long expectedLen = conn.getContentLengthLong();
                         try (InputStream in = conn.getInputStream();
                              FileOutputStream out = new FileOutputStream(tmpFile)) {
                             byte[] buf = new byte[8192];
                             int n;
                             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
                         }
-                        if (tmpFile.length() > 10000) {
+                        boolean complete = tmpFile.length() > 10000
+                                && (expectedLen <= 0 || tmpFile.length() == expectedLen);
+                        if (complete) {
                             if (outFile.exists()) outFile.delete();
                             ok = tmpFile.renameTo(outFile);
+                            if (ok && !isOwnApk(outFile)) {
+                                outFile.delete();
+                                ok = false;
+                            }
                         }
                     }
                     break;
@@ -562,6 +569,16 @@ public class MainActivity extends Activity {
                 }
             });
         }).start();
+    }
+
+    private boolean isOwnApk(File f) {
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager()
+                    .getPackageArchiveInfo(f.getAbsolutePath(), 0);
+            return pi != null && getPackageName().equals(pi.packageName);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static boolean isNewerVersion(String remote, String local) {

@@ -32,6 +32,7 @@ public class TrackerService extends Service {
     public static final String EXTRA_TEXT = "text";
 
     private static volatile TrackerService activeInstance;
+    private static volatile String lastStatusText = null;
     private PowerManager.WakeLock wakeLock;
     private boolean inForeground = false;
     private static final Handler alertHandler = new Handler(Looper.getMainLooper());
@@ -187,6 +188,7 @@ public class TrackerService extends Service {
 
     public static void updateStatus(Context ctx, String text) {
         if (!WebHolder.isTrackingActive()) return;
+        lastStatusText = text;
         TrackerService svc = activeInstance;
         if (svc != null) svc.acquireWakeLock();
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -209,12 +211,18 @@ public class TrackerService extends Service {
                 : "Takip çalışıyor…";
 
         if (ACTION_STOP.equals(action)) {
+            lastStatusText = null;
             WebHolder.stopFromNative();
             releaseWakeLock();
             inForeground = false;
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
             return START_NOT_STICKY;
+        }
+
+        boolean isDefaultText = intent == null || !intent.hasExtra(EXTRA_TEXT) || "Takip çalışıyor…".equals(text);
+        if (isDefaultText && lastStatusText != null && !lastStatusText.isEmpty()) {
+            text = lastStatusText;
         }
 
         Notification notif = buildStatusNotification(this, text);

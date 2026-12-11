@@ -10,8 +10,10 @@ import android.content.MutableContextWrapper;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -39,7 +41,9 @@ import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Calendar;
 import java.util.Iterator;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -60,6 +64,10 @@ public final class WebHolder {
     private static volatile long nextTickElapsedAt = 0L;
     private static Runnable pendingScheduleCheck = null;
     private static String lastNotifText = "";
+    private static volatile boolean trustedPage = false;
+    private static volatile long lastJsStatusAt = 0L;
+    private static volatile long nextTickWall = 0L;
+    private static volatile long lastTickWall = 0L;
     // JS "kalp atışı": tick'e cevap gelmezse sayfayı yenile, o da olmazsa WebView'i sıfırdan kur.
     private static long jsTickToken = 0L;
     private static long jsAckedToken = 0L;
@@ -69,6 +77,27 @@ public final class WebHolder {
     private static WeakReference<MainActivity> hostActivityRef = new WeakReference<>(null);
 
     private WebHolder() {}
+
+    static boolean isMhrsUrl(String url) {
+        if (url == null || url.isEmpty()) return false;
+        try {
+            Uri u = Uri.parse(url);
+            if (!"https".equalsIgnoreCase(u.getScheme())) return false;
+            String host = u.getHost();
+            if (host == null) return false;
+            host = host.toLowerCase(Locale.ROOT);
+            return host.equals("mhrs.gov.tr") || host.endsWith(".mhrs.gov.tr");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static String hm(long ms) {
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(ms);
+        return String.format(Locale.ROOT, "%02d:%02d",
+                c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE));
+    }
 
     public static boolean isTrackingActive() {
         return trackingActive;
@@ -220,8 +249,13 @@ public final class WebHolder {
             return;
         }
         final WebView wv = webView;
+        if (!trustedPage && isMhrsUrl(wv.getUrl())) {
+            trustedPage = true;
+        }
         wv.onResume();
         wv.resumeTimers();
+        final long tickAt = System.currentTimeMillis();
+        lastTickWall = tickAt;
         final long token = ++jsTickToken;
         // Fonksiyon varsa çağırır ve 1 döndürür; yoksa 0. Renderer ölü/donmuşsa callback hiç gelmez.
         wv.evaluateJavascript(
@@ -242,6 +276,15 @@ public final class WebHolder {
                 onJsMiss(wv);
             }
         }, 20_000L);
+        mainHandler.postDelayed(() -> {
+            if (!trackingActive || webView != wv) return;
+            if (lastJsStatusAt < tickAt && appContextRef != null) {
+                long next = nextTickWall;
+                String fallback = "Tetiklendi: " + hm(tickAt)
+                        + (next > System.currentTimeMillis() ? " · Sonraki ~" + hm(next) : " · durum bekleniyor");
+                TrackerService.updateStatus(appContextRef, fallback);
+            }
+        }, 45_000L);
     }
 
     private static void onJsMiss(WebView wv) {
@@ -418,8 +461,7 @@ public final class WebHolder {
 
             @Override
             public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
-                boolean isMhrs = origin != null && (origin.startsWith("https://mhrs.gov.tr") || origin.contains(".mhrs.gov.tr"));
-                if (!isMhrs) {
+                if (!isMhrsUrl(origin)) {
                     callback.invoke(origin, false, false);
                     return;
                 }
@@ -440,9 +482,16 @@ public final class WebHolder {
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                trustedPage = isMhrsUrl(url);
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                if (url != null && (url.startsWith("https://mhrs.gov.tr") || url.contains(".mhrs.gov.tr"))) {
+                trustedPage = isMhrsUrl(url);
+                if (trustedPage) {
                     mainFrameFailed = false;
                     injectUserscript(appCtx, view);
                 }
@@ -530,21 +579,26 @@ public final class WebHolder {
 
         @JavascriptInterface
         public String getValue(String key, String defVal) {
+            if (!trustedPage) return defVal;
             return prefs.getString(key, defVal);
         }
 
         @JavascriptInterface
         public void setValue(String key, String value) {
+            if (!trustedPage) return;
             prefs.edit().putString(key, value).apply();
         }
 
         @JavascriptInterface
         public void setTracking(boolean running) {
+            if (!trustedPage) return;
             trackingActive = running;
             mainHandler.post(() -> {
                 if (!running) {
                     cancelNativeTick();
                     lastNotifText = "";
+                    nextTickWall = 0L;
+                    lastJsStatusAt = 0L;
                 }
                 Intent i = new Intent(appCtx, TrackerService.class);
                 try {
@@ -563,6 +617,7 @@ public final class WebHolder {
 
         @JavascriptInterface
         public void delay(int id, long ms) {
+            if (!trustedPage) return;
             long safeMs = Math.max(50L, Math.min(ms, 60000L));
             mainHandler.postDelayed(() -> {
                 if (webView != null) {
@@ -573,11 +628,13 @@ public final class WebHolder {
 
         @JavascriptInterface
         public void scheduleNext(long delayMs) {
+            if (!trustedPage) return;
             long safeDelay = Math.max(1000L, Math.min(delayMs, 15L * 60L * 1000L));
             mainHandler.post(() -> {
                 cancelNativeTick();
                 if (!trackingActive) return;
                 nextTickElapsedAt = SystemClock.elapsedRealtime() + safeDelay;
+                nextTickWall = System.currentTimeMillis() + safeDelay;
                 scheduleNativeAlarm(appCtx, nextTickElapsedAt);
                 pendingTick = () -> {
                     pendingTick = null;
@@ -590,13 +647,18 @@ public final class WebHolder {
 
         @JavascriptInterface
         public void setWorkSchedule(boolean enabled) {
+            if (!trustedPage) return;
             workScheduleEnabled = enabled;
             mainHandler.post(WebHolder::updateWorkScheduleLoop);
         }
 
         @JavascriptInterface
         public void onStatus(boolean running, String text) {
+            if (!trustedPage) return;
             trackingActive = running;
+            if (running && text != null) {
+                lastJsStatusAt = System.currentTimeMillis();
+            }
             if (!running || text == null || text.equals(lastNotifText)) return;
             lastNotifText = text;
             mainHandler.post(() -> TrackerService.updateStatus(appCtx, text));
@@ -604,22 +666,25 @@ public final class WebHolder {
 
         @JavascriptInterface
         public void notify(String title, String body, boolean highPriority) {
+            if (!trustedPage) return;
             mainHandler.post(() -> TrackerService.sendAlert(appCtx, title, body, highPriority));
         }
 
         @JavascriptInterface
         public void notifyMatch(String title, String body) {
+            if (!trustedPage) return;
             mainHandler.post(() -> TrackerService.sendMatchAlert(appCtx, title, body));
         }
 
         @JavascriptInterface
         public void clearMatchNotif() {
+            if (!trustedPage) return;
             mainHandler.post(() -> TrackerService.cancelMatchAlert(appCtx));
         }
 
         @JavascriptInterface
         public void httpPost(int cbId, String urlStr, String body, String headersJson) {
-            if (urlStr == null || !urlStr.startsWith("https://ntfy.sh/")) {
+            if (!trustedPage || urlStr == null || !urlStr.startsWith("https://ntfy.sh/")) {
                 deliverHttp(cbId, 0);
                 return;
             }
