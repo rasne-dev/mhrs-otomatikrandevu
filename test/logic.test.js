@@ -1,6 +1,6 @@
 // Saf mantık testleri: node test/logic.test.js
 const assert = require('node:assert/strict');
-const { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isAppErrorText, appErrorReloadPlan, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, multiWorkScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, extractDoctorName, parseExcludeTerms, matchesExcludeTerms, formatMatchNotification, isFavoritesLinkText, isMenuBtnText, computeMhrsFilterBuckets, matchMhrsFilterBucket, shouldAdvancePage } = require('../mhrs-otomatikrandevu.user.js');
+const { slotSkipKey, pruneSkippedSlots, skippedTimesFor, extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isAppErrorText, appErrorReloadPlan, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, multiWorkScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, extractDoctorName, parseExcludeTerms, matchesExcludeTerms, formatMatchNotification, isFavoritesLinkText, isMenuBtnText, computeMhrsFilterBuckets, matchMhrsFilterBucket, shouldAdvancePage } = require('../mhrs-otomatikrandevu.user.js');
 
 // tarih biçimleri
 assert.deepEqual(extractSlots('Randevu: 12.12.2026 09:30'), [{ iso: '2026-12-12', time: '09:30' }]);
@@ -226,4 +226,14 @@ assert.equal(mwPre.preWarn.from, '19:30');
 const mwEnd = multiWorkScheduleState(mwList, new Date(2026, 11, 11, 10, 20, 0));
 assert.equal(mwEnd.inside, false);
 assert.equal(mwEnd.justEnded.to, '10:15');
+// "Aramaya Devam" ile atlanan randevular
+const skA = slotSkipKey('2026-12-20', '09:30', 'Ankara  Şehir Hastanesi', 'Dr. Ayşe Yılmaz');
+assert.equal(skA, slotSkipKey('2026-12-20', '09:30', 'ANKARA ŞEHİR HASTANESİ', 'dr. ayşe yılmaz'));
+assert.equal(slotSkipKey('2026-12-20', '09:30', 'A|B', '').split('|').length, 4);
+const skList = pruneSkippedSlots([skA, skA, slotSkipKey('2026-12-01', '10:00', 'X', 'Y'), 5], '2026-12-12');
+assert.deepEqual(skList, [skA]);
+assert.deepEqual([...skippedTimesFor(skList, '2026-12-20', 'Ankara Şehir Hastanesi', 'Dr. Ayşe Yılmaz')], ['09:30']);
+assert.equal(skippedTimesFor(skList, '2026-12-20', 'Başka Hastane', 'Dr. Ayşe Yılmaz').size, 0);
+assert.equal(skippedTimesFor(skList, '2026-12-21', 'Ankara Şehir Hastanesi', 'Dr. Ayşe Yılmaz').size, 0);
+assert.equal(pruneSkippedSlots(Array.from({ length: 150 }, (_, i) => slotSkipKey('2027-01-01', String(i), '', '')), '2026-12-12').length, 100);
 console.log('Tüm testler geçti');

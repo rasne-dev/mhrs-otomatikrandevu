@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.6.0
+// @version      0.6.1
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -450,14 +450,45 @@
     return !!(lastIso && lastIso <= toISO);
   }
 
+  // "Aramaya Devam" ile geçilen randevunun kimliği: tarih + saat + hastane + hekim (büyük/küçük harf ve boşluk duyarsız).
+  function slotSkipKey(iso, time, hospital, doctor) {
+    const norm = (s) => String(s || '').replace(/[|\s]+/g, ' ').trim().toLocaleLowerCase('tr');
+    return [norm(iso), norm(time), norm(hospital), norm(doctor)].join('|');
+  }
+
+  // Atlanan randevu listesini temizler: geçmiş tarihleri ve yinelenenleri atar, en yeni 100 kaydı tutar.
+  function pruneSkippedSlots(list, today) {
+    const seen = new Set();
+    const out = [];
+    for (const k of (Array.isArray(list) ? list : [])) {
+      if (typeof k !== 'string' || !k || seen.has(k)) continue;
+      if (today && k.slice(0, 10) < today) continue;
+      seen.add(k);
+      out.push(k);
+    }
+    return out.slice(-100);
+  }
+
+  // Belirli tarih + hastane + hekim için daha önce atlanmış saatleri döndürür.
+  function skippedTimesFor(list, iso, hospital, doctor) {
+    const want = slotSkipKey(iso, '', hospital, doctor).split('|');
+    const times = new Set();
+    for (const k of (Array.isArray(list) ? list : [])) {
+      if (typeof k !== 'string') continue;
+      const p = k.split('|');
+      if (p.length === 4 && p[0] === want[0] && p[2] === want[2] && p[3] === want[3]) times.add(p[1]);
+    }
+    return times;
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isAppErrorText, appErrorReloadPlan, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, multiWorkScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, extractDoctorName, parseExcludeTerms, matchesExcludeTerms, formatMatchNotification, isFavoritesLinkText, isMenuBtnText, computeMhrsFilterBuckets, matchMhrsFilterBucket, shouldAdvancePage };
+    module.exports = { slotSkipKey, pruneSkippedSlots, skippedTimesFor,extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isAppErrorText, appErrorReloadPlan, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, multiWorkScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, extractDoctorName, parseExcludeTerms, matchesExcludeTerms, formatMatchNotification, isFavoritesLinkText, isMenuBtnText, computeMhrsFilterBuckets, matchMhrsFilterBucket, shouldAdvancePage };
     return;
   }
 
   /* ================= Ayarlar & durum ================= */
 
-  const DEFAULTS = { from: '', to: '', relDays: 0, timeFrom: '', timeTo: '', workFrom: '19:30', workTo: '00:00', workSchedules: [{ from: '19:30', to: '00:00' }], lastWorkWarn: '', lastWorkStart: '', lastWorkStop: '', minSec: 60, maxSec: 120, dailyLimit: 200, dailyCount: 0, dailyDate: '', favMode: true, favUrl: '', excludeTerms: '', autoBook: false, bookDelaySec: 3, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], profiles: [], activeProfile: '', ntfyTopic: '', cooldownUntil: 0, rateLimitHits: 0, stats: null, running: false };
+  const DEFAULTS = { from: '', to: '', relDays: 0, timeFrom: '', timeTo: '', workFrom: '19:30', workTo: '00:00', workSchedules: [{ from: '19:30', to: '00:00' }], lastWorkWarn: '', lastWorkStart: '', lastWorkStop: '', minSec: 60, maxSec: 120, dailyLimit: 200, dailyCount: 0, dailyDate: '', favMode: true, favUrl: '', excludeTerms: '', autoBook: false, bookDelaySec: 3, scopeSel: '', searchSel: '', searchLabel: '', searchCardText: '', targets: [], profiles: [], activeProfile: '', ntfyTopic: '', skippedSlots: [], cooldownUntil: 0, rateLimitHits: 0, stats: null, running: false };
   function normalizeCfg(raw) {
     const c = Object.assign({}, DEFAULTS, raw && typeof raw === 'object' ? raw : {});
     c.minSec = Math.max(30, Number(c.minSec) || DEFAULTS.minSec);
@@ -548,6 +579,7 @@
       }));
     c.activeProfile = typeof c.activeProfile === 'string' && c.profiles.some((p) => p.name === c.activeProfile) ? c.activeProfile : '';
     c.ntfyTopic = typeof c.ntfyTopic === 'string' ? parseNtfyTopic(c.ntfyTopic) : '';
+    c.skippedSlots = pruneSkippedSlots(c.skippedSlots, todayISO());
     return c;
   }
   let cfg = (() => {
@@ -623,7 +655,7 @@
       button{font:inherit;font-size:12px;padding:5px 9px;border:1px solid #cbd5e1;border-radius:7px;background:#f1f5f9;color:#0f172a;cursor:pointer;transition:background .15s}
       button:hover:not(:disabled){background:#e2e8f0}
       button:disabled{opacity:.5;cursor:not-allowed}
-      button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid #0f766e;outline-offset:1px}
+      button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid #0f766e;outline-offset:1px}
       .chips{display:flex;gap:4px;flex-wrap:wrap}
       .chips button{flex:1 1 auto;min-width:max-content;padding:4px 7px;font-size:11px;border-radius:999px;background:#f0fdfa;border-color:#99f6e4;color:#0f766e;font-weight:500;white-space:nowrap}
       .chips button:hover:not(:disabled){background:#ccfbf1}
@@ -737,6 +769,7 @@
             <div class="row between"><button id="pickScope" type="button">Sonuç alanı seç</button><span class="row"><small id="scopeInfo"></small><button id="clrScope" class="clr" type="button" aria-label="Sonuç alanını sıfırla" hidden>×</button></span></div>
             <label class="field">Hariç tut (hastane / ilçe)<input type="text" id="excludeTerms" placeholder="Şile, Sultanbeyli, ..." autocomplete="off" spellcheck="false"></label>
             <small>İstemediğin hastane veya ilçeleri virgülle ayırarak yaz (ör. Şile, Sultanbeyli); bu kartlar hiç açılmadan atlanır.</small>
+            <div class="row between"><small id="skipInfo" title="Bildirimde &quot;Aramaya Devam&quot; dediğin randevular (aynı tarih, saat, hastane ve hekim) tekrar bildirilmez.">Atlanan randevu yok</small><button id="clrSkip" class="clr" type="button" aria-label="Atlanan randevu listesini sıfırla" hidden>Sıfırla</button></div>
             <div class="row"><label class="grow"><small>ntfy</small> <input type="text" id="ntfy" placeholder="ör. mhrs-gizli-8x4k" autocomplete="off" spellcheck="false"></label><button id="testNtfy" type="button">Test</button></div>
             <div class="row between"><small>Önerilen: 60–120 sn · 200/gün</small><button id="resetAdv" class="clr" type="button">Varsayılana döndür</button></div>
           </div>
@@ -808,7 +841,22 @@
     $('err').textContent = msg || '';
     $('err').hidden = !msg;
   }
+  // "Yarına kadar / 3 / 5 / 7 gün" gibi göreli aralıkları her başlatmada bugünden itibaren yeniler.
+  function refreshRelativeDates() {
+    if (!(cfg.relDays > 0)) return;
+    const r = resolveProfileDates({ relDays: cfg.relDays }, cfg.from, cfg.to);
+    if (r.from === cfg.from && r.to === cfg.to) return;
+    cfg.from = r.from;
+    cfg.to = r.to;
+    save();
+    render();
+  }
+
   function validateRange() {
+    if (cfg.to && cfg.to < todayISO()) {
+      setErr('Bitiş tarihi geçmişte kaldı; yeni bir tarih aralığı seç.');
+      return false;
+    }
     if (cfg.to && cfg.from && cfg.to < cfg.from) {
       setErr('Bitiş tarihi başlangıç tarihinden önce olamaz.');
       return false;
@@ -923,6 +971,8 @@
     $('ntfy').value = cfg.ntfyTopic;
     $('testNtfy').disabled = !cfg.ntfyTopic;
     $('excludeTerms').value = cfg.excludeTerms;
+    $('skipInfo').textContent = cfg.skippedSlots.length ? `Atlanan randevu: ${cfg.skippedSlots.length} (tekrar bildirilmez)` : 'Atlanan randevu yok';
+    $('clrSkip').hidden = !cfg.skippedSlots.length;
     $('go').textContent = cfg.running ? '■ Takibi Durdur' : '▶ Takibi Başlat';
     $('go').classList.toggle('stop', cfg.running);
     $('skipWait').hidden = !cfg.running;
@@ -1934,6 +1984,15 @@
     return extractHospitalName('', fallback);
   }
 
+  function rememberSkippedSlot(iso, time, hospital, doctor) {
+    if (!iso) return;
+    cfg.skippedSlots = pruneSkippedSlots([...cfg.skippedSlots, slotSkipKey(iso, time, hospital, doctor)], todayISO());
+    save();
+    render();
+    const what = [hospital, doctor].filter(Boolean).join(' · ');
+    log(`Atlananlara eklendi: ${fmt({ iso, time })}${what ? ' · ' + what : ''}. Bu randevu için tekrar bildirim verilmeyecek.`);
+  }
+
   async function tryBook(scope, slotOrList, detail = '', notifyOnly = false, skipCount = 0, fallbackHospital = '') {
     const entry = findSlotEntry(scope, slotOrList, skipCount);
     const el = entry ? entry.el : null;
@@ -1986,7 +2045,9 @@
       if (cfg.timeTo && hh > cfg.timeTo.slice(0, 2)) return false;
       return true;
     });
-    const rejectedTimes = new Set();
+    // Kullanıcının daha önce "Aramaya Devam" ile geçtiği (aynı tarih + hastane + hekim) saatleri baştan ele.
+    const baseIso = (validDates.length && validDates[0].iso) ? validDates[0].iso : slot.iso;
+    const rejectedTimes = skippedTimesFor(cfg.skippedSlots, baseIso, pageHospital, pageDoctor);
     let pickedSlot = null;
     let pickedTime = '';
     let matchBody = '';
@@ -2034,7 +2095,11 @@
 
       // Gerçek müsait tarih + saat + hastane + hekim doğrulandı; şimdi bildirim + alarm ver.
       pickedTime = pickedSlot ? (extractMinuteTime(labelOf(pickedSlot)) || labelOf(pickedSlot)) : (slot.time || '');
-      const confirmedIso = (validDates.length && validDates[0].iso) ? validDates[0].iso : slot.iso;
+      const confirmedIso = baseIso;
+      if (!pickedSlot && rejectedTimes.has(slotSkipKey('', pickedTime, '', '').split('|')[1])) {
+        log(`Daha önce atladığın randevu (${fmt({ iso: confirmedIso, time: pickedTime })}); bildirim verilmeden geçiliyor.`);
+        return '__RESUME__';
+      }
       const dateStr = fmt({ iso: confirmedIso, time: '' });
       matchBody = formatMatchNotification({
         hospital: pageHospital,
@@ -2100,6 +2165,7 @@
       }
       if (fromActionBook) break;
       if (userContinued) {
+        rememberSkippedSlot(confirmedIso, pickedTime, pageHospital, pageDoctor);
         if (groups.length && pickedTime) {
           rejectedTimes.add(pickedTime);
           log('Kullanıcı seçimi: aynı hekimdeki diğer uygun saatler kontrol ediliyor…');
@@ -2730,6 +2796,12 @@
     save(); render();
     log(`Profil silindi: ${name}.`);
   });
+  $('clrSkip').addEventListener('click', () => {
+    if (!window.confirm('Atlanan randevu listesi sıfırlansın mı? Bu randevular tekrar bulunursa yeniden bildirilir.')) return;
+    cfg.skippedSlots = [];
+    save(); render();
+    log('Atlanan randevu listesi sıfırlandı.');
+  });
   $('cancel').addEventListener('click', () => { cancelBook = true; });
   $('copyLogs').addEventListener('click', async () => {
     const report = buildDiagnosticReport();
@@ -2818,8 +2890,11 @@
     if (mw.inside && mw.active && cfg.lastWorkStart !== mw.active.st.cycleKey) {
       cfg.lastWorkStart = mw.active.st.cycleKey; save();
       if (!cfg.running) {
+        refreshRelativeDates();
         if (!validateRange()) {
-          log('Zamanlayıcı: tarih/saat aralığı geçersiz olduğu için başlatılamadı.');
+          const why = $('err').textContent || 'tarih/saat aralığı geçersiz';
+          log(`Zamanlayıcı: takip başlatılamadı — ${why}`);
+          notify('MHRS Zamanlayıcı', `Takip başlatılamadı: ${why}`, { priority: 'default', tags: 'warning' });
           return;
         }
         startTracking(true, mw.active.label);
@@ -2848,7 +2923,8 @@
       stop('elle durduruldu'); log('Durduruldu.'); return;
     }
     if (!readCfg()) return;
-    if (!validateRange()) { log('Bitiş tarihi başlangıçtan önce olamaz.'); return; }
+    refreshRelativeDates();
+    if (!validateRange()) { log('Başlatılamadı: ' + $('err').textContent); return; }
     ensureAudio();
     if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
     if (cfg.autoBook && !window.confirm('Otomatik alma AÇIK. Uygun randevu bulunursa script randevuyu almayı deneyecek. Devam edilsin mi?')) return;
@@ -2920,12 +2996,16 @@
   recordFavUrlIfHere();
   renderLogs();
   render();
+  refreshRelativeDates();
   syncNativeSchedule();
   checkWorkSchedule();
   if (!logLines.length) {
     log('Hazır. En sorunsuz yöntem: Favoriler ekranında "+ Favori / Ara butonu ekle" ile ilgili "Randevu Al" butonunu ekle, sonra Takibi Başlat.');
   }
-  if (cfg.running) {
+  if (cfg.running && !validateRange()) {
+    log('Sayfa yenilendi; takip durduruldu — ' + $('err').textContent);
+    stop('tarih aralığı geçersiz');
+  } else if (cfg.running) {
     sessionStartAt = Date.now();
     if (window.AndroidBridge && window.AndroidBridge.setTracking) {
       try { window.AndroidBridge.setTracking(true); } catch (e) { /* yoksay */ }

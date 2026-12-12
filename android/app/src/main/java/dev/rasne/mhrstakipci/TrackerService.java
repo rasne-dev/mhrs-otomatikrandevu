@@ -220,6 +220,24 @@ public class TrackerService extends Service {
             return START_NOT_STICKY;
         }
 
+        // Süreç öldürülüp START_STICKY ile boş intent'le yeniden başlatıldıysa WebView/takip yoktur:
+        // "aktif" bildirimi ve uyanık kalma kilidini boşuna tutmadan servisi kapat.
+        if (intent == null && !WebHolder.isTrackingActive()) {
+            try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    startForeground(NOTIF_STATUS_ID, buildStatusNotification(this, text), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                } else {
+                    startForeground(NOTIF_STATUS_ID, buildStatusNotification(this, text));
+                }
+            } catch (Exception ignored) {
+            }
+            lastStatusText = null;
+            inForeground = false;
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
         boolean isDefaultText = intent == null || !intent.hasExtra(EXTRA_TEXT) || "Takip çalışıyor…".equals(text);
         if (isDefaultText && lastStatusText != null && !lastStatusText.isEmpty()) {
             text = lastStatusText;
