@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.6.1
+// @version      0.6.2
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -81,6 +81,11 @@
   // MHRS "randevu bulunamamıştır / RND4023" uyarı metnini tanır (Alternatif Hastaneler tarihi yanlış alarm vermesin diye).
   function isNoResultText(text) {
     return /uygun\s+(randevu|sonuç)\s+bulunam(amıştır|adı)|\bRND4023\b/i.test(text || '');
+  }
+
+  // MHRS'nin boş liste yazısı ("Veri Yok"): Favoriler listesi henüz yüklenmemişken de görünür.
+  function isEmptyListText(text) {
+    return /\bVeri\s+Yok\b|\bNo\s+Data\b/i.test(text || '');
   }
 
   // MHRS "Alternatif Hastaneler / RND4003" ve "Semt Polikliniği / Ek Bina / RND4002" bilgi pencerelerini tanır ve içindeki alternatif tarih cümlesini temizler.
@@ -482,7 +487,7 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { slotSkipKey, pruneSkippedSlots, skippedTimesFor,extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isAppErrorText, appErrorReloadPlan, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, multiWorkScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, extractDoctorName, parseExcludeTerms, matchesExcludeTerms, formatMatchNotification, isFavoritesLinkText, isMenuBtnText, computeMhrsFilterBuckets, matchMhrsFilterBucket, shouldAdvancePage };
+    module.exports = { isEmptyListText, slotSkipKey, pruneSkippedSlots, skippedTimesFor,extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isAppErrorText, appErrorReloadPlan, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, multiWorkScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, extractDoctorName, parseExcludeTerms, matchesExcludeTerms, formatMatchNotification, isFavoritesLinkText, isMenuBtnText, computeMhrsFilterBuckets, matchMhrsFilterBucket, shouldAdvancePage };
     return;
   }
 
@@ -832,8 +837,8 @@
   }
   const fmtHM = (ts) => new Date(ts).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
   const pushNativeStatus = (t) => {
-    if (window.AndroidBridge && window.AndroidBridge.onStatus) {
-      try { window.AndroidBridge.onStatus(!!cfg.running, t); } catch (e) { /* yoksay */ }
+    if (window.__mhrsBridge && window.__mhrsBridge.onStatus) {
+      try { window.__mhrsBridge.onStatus(!!cfg.running, t); } catch (e) { /* yoksay */ }
     }
   };
   const setStatus = (t) => { $('st').textContent = t; $('st').title = t; $('hd').title = 'MHRS Takipçi — ' + t; };
@@ -1001,7 +1006,7 @@
   }
   function alarm(n = 6) {
     // Android APK'da ses/titreşim yönetimi yerel bildirim servisine bırakılır (Sessiz / Rahatsız Etme moduna uyum için).
-    if (window.AndroidBridge && window.AndroidBridge.notify) return;
+    if (window.__mhrsBridge && window.__mhrsBridge.notify) return;
     if (!audioCtx) return;
     const t0 = audioCtx.currentTime;
     for (let i = 0; i < n; i++) {
@@ -1061,8 +1066,8 @@
       }, { once: true });
     }
     document.title = '🔔 ' + title;
-    if (window.AndroidBridge && window.AndroidBridge.notify) {
-      try { window.AndroidBridge.notify(title, body, !ntfyOpts || ntfyOpts.priority === 'high'); } catch (e) { /* yoksay */ }
+    if (window.__mhrsBridge && window.__mhrsBridge.notify) {
+      try { window.__mhrsBridge.notify(title, body, !ntfyOpts || ntfyOpts.priority === 'high'); } catch (e) { /* yoksay */ }
     }
     if (cfg.ntfyTopic) sendNtfy(title, body, ntfyOpts);
   }
@@ -1078,17 +1083,17 @@
       }, { once: true });
     }
     document.title = '🔔 ' + title;
-    if (window.AndroidBridge && window.AndroidBridge.notifyMatch) {
-      try { window.AndroidBridge.notifyMatch(title, body); } catch (e) { /* yoksay */ }
-    } else if (window.AndroidBridge && window.AndroidBridge.notify) {
-      try { window.AndroidBridge.notify(title, body, true); } catch (e) { /* yoksay */ }
+    if (window.__mhrsBridge && window.__mhrsBridge.notifyMatch) {
+      try { window.__mhrsBridge.notifyMatch(title, body); } catch (e) { /* yoksay */ }
+    } else if (window.__mhrsBridge && window.__mhrsBridge.notify) {
+      try { window.__mhrsBridge.notify(title, body, true); } catch (e) { /* yoksay */ }
     }
     if (cfg.ntfyTopic) sendNtfy(title, body, ntfyOpts);
   }
 
   function clearMatchNotif() {
-    if (window.AndroidBridge && window.AndroidBridge.clearMatchNotif) {
-      try { window.AndroidBridge.clearMatchNotif(); } catch (e) { /* yoksay */ }
+    if (window.__mhrsBridge && window.__mhrsBridge.clearMatchNotif) {
+      try { window.__mhrsBridge.clearMatchNotif(); } catch (e) { /* yoksay */ }
     }
   }
 
@@ -1536,6 +1541,29 @@
     );
   }
 
+  // Favoriler ekranında liste henüz gelmemişse (boş liste yazısı veya yükleniyor göstergesi) true döner.
+  function isFavoritesListLoading() {
+    if (!isFavoritesScreen() || findSearchButton()) return false;
+    if (isLoadingSpinnerVisible()) return true;
+    const emptyEl = [...document.querySelectorAll('.ant-empty, .ant-empty-description')].some(isVisible);
+    return emptyEl || isEmptyListText(document.body ? document.body.innerText || '' : '');
+  }
+
+  let favEmptyStrikes = 0;
+  // Liste art arda boş kalırsa sayfayı yeniler; 10 dk içinde en fazla bir kez (gerçekten boş favori listesinde döngüye girmesin).
+  function reloadForEmptyFavorites() {
+    const now = Date.now();
+    let last = 0;
+    try { last = Number(sessionStorage.getItem('__mhrsFavReload') || 0); } catch (e) { last = 0; }
+    if (last && now - last < 10 * 60 * 1000) return false;
+    try { sessionStorage.setItem('__mhrsFavReload', String(now)); } catch (e) { /* yoksay */ }
+    favEmptyStrikes = 0;
+    log('Favoriler listesi yüklenmedi; sayfa yenileniyor…');
+    pushNativeStatus('Favoriler yüklenmedi, sayfa yenileniyor…');
+    setTimeout(() => { try { location.reload(); } catch (e) { /* yoksay */ } }, randInt(1500, 3500));
+    return true;
+  }
+
   function isMhrsHomeScreen() {
     if (isLoginScreen() || isFavoritesScreen()) return false;
     const hash = (location.hash || '').toLocaleLowerCase('tr');
@@ -1816,9 +1844,9 @@
     } else {
       pushNativeStatus(`Son kontrol: ${fmtHM(Date.now())} · Sonraki ~${fmtHM(nextAt)}`);
     }
-    if (window.AndroidBridge && window.AndroidBridge.scheduleNext) {
+    if (window.__mhrsBridge && window.__mhrsBridge.scheduleNext) {
       try {
-        window.AndroidBridge.scheduleNext(delay);
+        window.__mhrsBridge.scheduleNext(delay);
         return;
       } catch (e) { /* JS zamanlayıcıya düş */ }
     }
@@ -1839,8 +1867,8 @@
     $('cancel').hidden = true;
     $('matchBar').hidden = true;
     clearMatchNotif();
-    if (window.AndroidBridge && window.AndroidBridge.setTracking) {
-      try { window.AndroidBridge.setTracking(false); } catch (e) { /* yoksay */ }
+    if (window.__mhrsBridge && window.__mhrsBridge.setTracking) {
+      try { window.__mhrsBridge.setTracking(false); } catch (e) { /* yoksay */ }
     }
     setStatus(reason ? 'durdu: ' + reason : 'durdu');
     render();
@@ -2480,7 +2508,22 @@
         if (!cfg.running) return;
         if (!findSearchButton(activeTarget)) await navigateToFavoritesIfNeeded(activeTarget);
         if (!cfg.running) return;
-        const btn = findSearchButton(activeTarget);
+        let btn = findSearchButton(activeTarget);
+        if (!btn && isFavoritesListLoading()) {
+          // Yavaş bağlantıda Favoriler listesi bir süre "Veri Yok" gösterir; liste gelene kadar bekle.
+          setStatus('Favoriler yükleniyor…');
+          btn = await waitFor(() => findSearchButton(activeTarget), 15000, 300);
+          if (!cfg.running) return;
+        }
+        if (!btn && isFavoritesListLoading()) {
+          favEmptyStrikes++;
+          if (favEmptyStrikes >= 2 && reloadForEmptyFavorites()) return;
+          if (favEmptyStrikes < 2) {
+            log(`${prefix}Favoriler listesi henüz yüklenmedi (bağlantı yavaş olabilir); birazdan tekrar denenecek.`);
+            return schedule(true);
+          }
+        }
+        favEmptyStrikes = 0;
         if (!btn) {
           backoff = Math.min(backoff * 2, 2);
           log(`${prefix}Ara butonu bulunamadı. Favoriler ekranında ol ya da "Ara butonu ekle" kullan.`);
@@ -2615,8 +2658,8 @@
   /* ================= Olaylar ================= */
 
   const syncNativeSchedule = () => {
-    if (window.AndroidBridge && window.AndroidBridge.setWorkSchedule) {
-      try { window.AndroidBridge.setWorkSchedule(multiWorkScheduleState(cfg.workSchedules).enabled); } catch (e) { /* yoksay */ }
+    if (window.__mhrsBridge && window.__mhrsBridge.setWorkSchedule) {
+      try { window.__mhrsBridge.setWorkSchedule(multiWorkScheduleState(cfg.workSchedules).enabled); } catch (e) { /* yoksay */ }
     }
   };
 
@@ -2863,8 +2906,8 @@
 
   function startTracking(fromScheduler = false, schedLabel = '') {
     cfg.running = true; sessionStartAt = Date.now(); save(); render();
-    if (window.AndroidBridge && window.AndroidBridge.setTracking) {
-      try { window.AndroidBridge.setTracking(true); } catch (e) { /* yoksay */ }
+    if (window.__mhrsBridge && window.__mhrsBridge.setTracking) {
+      try { window.__mhrsBridge.setTracking(true); } catch (e) { /* yoksay */ }
     }
     if (fromScheduler) {
       log(`Zamanlayıcı: takip otomatik başladı (${schedLabel || (cfg.workFrom + '–' + cfg.workTo)}).`);
@@ -3007,8 +3050,8 @@
     stop('tarih aralığı geçersiz');
   } else if (cfg.running) {
     sessionStartAt = Date.now();
-    if (window.AndroidBridge && window.AndroidBridge.setTracking) {
-      try { window.AndroidBridge.setTracking(true); } catch (e) { /* yoksay */ }
+    if (window.__mhrsBridge && window.__mhrsBridge.setTracking) {
+      try { window.__mhrsBridge.setTracking(true); } catch (e) { /* yoksay */ }
     }
     if (cooldownUntil > Date.now()) {
       log(`Sayfa yenilendi; RNDS1000 dinlenmesi sürüyor (~${fmtHM(cooldownUntil)} civarı devam edilecek).`);

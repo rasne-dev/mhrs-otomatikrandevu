@@ -1,6 +1,6 @@
 // Saf mantık testleri: node test/logic.test.js
 const assert = require('node:assert/strict');
-const { slotSkipKey, pruneSkippedSlots, skippedTimesFor, extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isAppErrorText, appErrorReloadPlan, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, multiWorkScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, extractDoctorName, parseExcludeTerms, matchesExcludeTerms, formatMatchNotification, isFavoritesLinkText, isMenuBtnText, computeMhrsFilterBuckets, matchMhrsFilterBucket, shouldAdvancePage } = require('../mhrs-otomatikrandevu.user.js');
+const { isEmptyListText, slotSkipKey, pruneSkippedSlots, skippedTimesFor, extractSlots, filterSlots, randInt, todayISO, validISO, fmt, parseNtfyTopic, isNoResultText, isAltHospitalText, stripAltHospitalText, isRateLimitText, isAppErrorText, appErrorReloadPlan, isBookingInfoText, isSlotGoneText, extractCardSignature, nextTargetIndex, shuffleIndices, targetDisplayName, msUntilWorkWindow, workScheduleState, multiWorkScheduleState, dailyQuotaState, nextCheckDelayMs, rateLimitCooldownMs, resolveProfileDates, extractMinuteTime, timeInRange, extractHospitalName, extractDoctorName, parseExcludeTerms, matchesExcludeTerms, formatMatchNotification, isFavoritesLinkText, isMenuBtnText, computeMhrsFilterBuckets, matchMhrsFilterBucket, shouldAdvancePage } = require('../mhrs-otomatikrandevu.user.js');
 
 // tarih biçimleri
 assert.deepEqual(extractSlots('Randevu: 12.12.2026 09:30'), [{ iso: '2026-12-12', time: '09:30' }]);
@@ -236,4 +236,9 @@ assert.deepEqual([...skippedTimesFor(skList, '2026-12-20', 'Ankara Şehir Hastan
 assert.equal(skippedTimesFor(skList, '2026-12-20', 'Başka Hastane', 'Dr. Ayşe Yılmaz').size, 0);
 assert.equal(skippedTimesFor(skList, '2026-12-21', 'Ankara Şehir Hastanesi', 'Dr. Ayşe Yılmaz').size, 0);
 assert.equal(pruneSkippedSlots(Array.from({ length: 150 }, (_, i) => slotSkipKey('2027-01-01', String(i), '', '')), '2026-12-12').length, 100);
+// Favoriler listesi boş/yükleniyor yazısı
+assert.equal(isEmptyListText('Favorilerim\nVeri Yok\n< 0 >'), true);
+assert.equal(isEmptyListText('No Data'), true);
+assert.equal(isEmptyListText('Dr. Ayşe Yılmaz · Randevu Ara'), false);
+assert.equal(isEmptyListText(''), false);
 console.log('Tüm testler geçti');

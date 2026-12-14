@@ -41,6 +41,7 @@ import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.util.Calendar;
 import java.util.Iterator;
 import java.util.Locale;
@@ -65,6 +66,8 @@ public final class WebHolder {
     private static Runnable pendingScheduleCheck = null;
     private static String lastNotifText = "";
     private static volatile boolean trustedPage = false;
+    // Köprü yalnızca MHRS ana sayfasına enjekte edilen shim'in bildiği anahtarla çalışır; gömülü iframe'ler çağıramaz.
+    private static final String BRIDGE_TOKEN = newBridgeToken();
     private static volatile long lastJsStatusAt = 0L;
     private static volatile long nextTickWall = 0L;
     private static volatile long lastTickWall = 0L;
@@ -78,6 +81,14 @@ public final class WebHolder {
 
     private WebHolder() {}
 
+    private static String newBridgeToken() {
+        byte[] b = new byte[24];
+        new SecureRandom().nextBytes(b);
+        StringBuilder sb = new StringBuilder();
+        for (byte x : b) sb.append(String.format(Locale.ROOT, "%02x", x));
+        return sb.toString();
+    }
+
     static boolean isMhrsUrl(String url) {
         if (url == null || url.isEmpty()) return false;
         try {
@@ -90,6 +101,12 @@ public final class WebHolder {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    private static boolean isLoginHost(String host) {
+        if (host == null) return false;
+        host = host.toLowerCase(Locale.ROOT);
+        return host.equals("turkiye.gov.tr") || host.endsWith(".turkiye.gov.tr");
     }
 
     private static String hm(long ms) {
@@ -482,6 +499,24 @@ public final class WebHolder {
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                // Kullanıcının dokunduğu MHRS / e-Devlet dışı bağlantılar dış tarayıcıda açılır;
+                // dokunuşsuz yönlendirmeler (giriş akışları) uygulama içinde kalır.
+                if (request == null || !request.isForMainFrame() || request.getUrl() == null) return false;
+                Uri u = request.getUrl();
+                String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
+                boolean web = scheme.equals("http") || scheme.equals("https");
+                if (web && (isMhrsUrl(u.toString()) || isLoginHost(u.getHost()) || !request.hasGesture())) return false;
+                try {
+                    Intent ext = new Intent(Intent.ACTION_VIEW, u);
+                    ext.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    appCtx.startActivity(ext);
+                } catch (Exception ignored) {
+                }
+                return true;
+            }
+
+            @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
                 trustedPage = isMhrsUrl(url);
@@ -539,14 +574,24 @@ public final class WebHolder {
                 + "window.__mhrsApkShim = true;"
                 + "window.__mhrsNativeDark = " + isDark + ";"
                 + "window.GM_info = { script: { version: " + JSONObject.quote(ver) + " } };"
-                + "window.GM_getValue = function(k, d){ return window.AndroidBridge.getValue(String(k), d === undefined ? '' : String(d)); };"
-                + "window.GM_setValue = function(k, v){ window.AndroidBridge.setValue(String(k), String(v)); };"
+                + "var NB = window.AndroidBridge, T = " + JSONObject.quote(BRIDGE_TOKEN) + ";"
+                + "window.__mhrsBridge = {"
+                + " onStatus: function(r, t){ NB.onStatus(T, !!r, t == null ? null : String(t)); },"
+                + " notify: function(a, b, h){ NB.notify(T, String(a), String(b), !!h); },"
+                + " notifyMatch: function(a, b){ NB.notifyMatch(T, String(a), String(b)); },"
+                + " clearMatchNotif: function(){ NB.clearMatchNotif(T); },"
+                + " scheduleNext: function(ms){ NB.scheduleNext(T, Number(ms) || 0); },"
+                + " setTracking: function(r){ NB.setTracking(T, !!r); },"
+                + " setWorkSchedule: function(e){ NB.setWorkSchedule(T, !!e); }"
+                + "};"
+                + "window.GM_getValue = function(k, d){ return NB.getValue(T, String(k), d === undefined ? '' : String(d)); };"
+                + "window.GM_setValue = function(k, v){ NB.setValue(T, String(k), String(v)); };"
                 + "var _cbId = 1; window.__gmCbs = {};"
                 + "window.__gmDone = function(id, status){ var cb = window.__gmCbs[id]; delete window.__gmCbs[id]; if(!cb) return; if(status > 0){ if(cb.onload) cb.onload({ status: status }); } else { if(cb.onerror) cb.onerror(); } };"
-                + "window.GM_xmlhttpRequest = function(o){ var id = _cbId++; window.__gmCbs[id] = o; window.AndroidBridge.httpPost(id, o.url || '', o.data || '', JSON.stringify(o.headers || {})); };"
+                + "window.GM_xmlhttpRequest = function(o){ var id = _cbId++; window.__gmCbs[id] = o; NB.httpPost(T, id, o.url || '', o.data || '', JSON.stringify(o.headers || {})); };"
                 + "var _dId = 1; window.__dCbs = {};"
                 + "window.__dDone = function(id){ var fn = window.__dCbs[id]; delete window.__dCbs[id]; if(fn) fn(); };"
-                + "window.__nativeDelay = function(ms){ return new Promise(function(r){ var id = _dId++; window.__dCbs[id] = r; window.AndroidBridge.delay(id, Math.max(50, Math.min(ms|0, 60000))); }); };"
+                + "window.__nativeDelay = function(ms){ return new Promise(function(r){ var id = _dId++; window.__dCbs[id] = r; NB.delay(T, id, Math.max(50, Math.min(ms|0, 60000))); }); };"
                 + "})();\n";
 
         view.evaluateJavascript(shim + script, null);
@@ -572,26 +617,30 @@ public final class WebHolder {
         private final Context appCtx;
         private final SharedPreferences prefs;
 
+        private static boolean allowed(String tok) {
+            return trustedPage && BRIDGE_TOKEN.equals(tok);
+        }
+
         AndroidBridge(Context appCtx) {
             this.appCtx = appCtx;
             this.prefs = appCtx.getSharedPreferences("mhrs_cfg", Context.MODE_PRIVATE);
         }
 
         @JavascriptInterface
-        public String getValue(String key, String defVal) {
-            if (!trustedPage) return defVal;
+        public String getValue(String tok, String key, String defVal) {
+            if (!allowed(tok)) return defVal;
             return prefs.getString(key, defVal);
         }
 
         @JavascriptInterface
-        public void setValue(String key, String value) {
-            if (!trustedPage) return;
+        public void setValue(String tok, String key, String value) {
+            if (!allowed(tok)) return;
             prefs.edit().putString(key, value).apply();
         }
 
         @JavascriptInterface
-        public void setTracking(boolean running) {
-            if (!trustedPage) return;
+        public void setTracking(String tok, boolean running) {
+            if (!allowed(tok)) return;
             trackingActive = running;
             mainHandler.post(() -> {
                 if (!running) {
@@ -616,8 +665,8 @@ public final class WebHolder {
         }
 
         @JavascriptInterface
-        public void delay(int id, long ms) {
-            if (!trustedPage) return;
+        public void delay(String tok, int id, long ms) {
+            if (!allowed(tok)) return;
             long safeMs = Math.max(50L, Math.min(ms, 60000L));
             mainHandler.postDelayed(() -> {
                 if (webView != null) {
@@ -627,8 +676,8 @@ public final class WebHolder {
         }
 
         @JavascriptInterface
-        public void scheduleNext(long delayMs) {
-            if (!trustedPage) return;
+        public void scheduleNext(String tok, long delayMs) {
+            if (!allowed(tok)) return;
             long safeDelay = Math.max(1000L, Math.min(delayMs, 15L * 60L * 1000L));
             mainHandler.post(() -> {
                 cancelNativeTick();
@@ -646,15 +695,15 @@ public final class WebHolder {
         }
 
         @JavascriptInterface
-        public void setWorkSchedule(boolean enabled) {
-            if (!trustedPage) return;
+        public void setWorkSchedule(String tok, boolean enabled) {
+            if (!allowed(tok)) return;
             workScheduleEnabled = enabled;
             mainHandler.post(WebHolder::updateWorkScheduleLoop);
         }
 
         @JavascriptInterface
-        public void onStatus(boolean running, String text) {
-            if (!trustedPage) return;
+        public void onStatus(String tok, boolean running, String text) {
+            if (!allowed(tok)) return;
             trackingActive = running;
             if (running && text != null) {
                 lastJsStatusAt = System.currentTimeMillis();
@@ -665,26 +714,26 @@ public final class WebHolder {
         }
 
         @JavascriptInterface
-        public void notify(String title, String body, boolean highPriority) {
-            if (!trustedPage) return;
+        public void notify(String tok, String title, String body, boolean highPriority) {
+            if (!allowed(tok)) return;
             mainHandler.post(() -> TrackerService.sendAlert(appCtx, title, body, highPriority));
         }
 
         @JavascriptInterface
-        public void notifyMatch(String title, String body) {
-            if (!trustedPage) return;
+        public void notifyMatch(String tok, String title, String body) {
+            if (!allowed(tok)) return;
             mainHandler.post(() -> TrackerService.sendMatchAlert(appCtx, title, body));
         }
 
         @JavascriptInterface
-        public void clearMatchNotif() {
-            if (!trustedPage) return;
+        public void clearMatchNotif(String tok) {
+            if (!allowed(tok)) return;
             mainHandler.post(() -> TrackerService.cancelMatchAlert(appCtx));
         }
 
         @JavascriptInterface
-        public void httpPost(int cbId, String urlStr, String body, String headersJson) {
-            if (!trustedPage || urlStr == null || !urlStr.startsWith("https://ntfy.sh/")) {
+        public void httpPost(String tok, int cbId, String urlStr, String body, String headersJson) {
+            if (!allowed(tok) || urlStr == null || !urlStr.startsWith("https://ntfy.sh/")) {
                 deliverHttp(cbId, 0);
                 return;
             }

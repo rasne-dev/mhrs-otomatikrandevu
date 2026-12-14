@@ -6,3 +6,9 @@ android/.gradle/
 android/build/
 android/app/build/
 android/app/src/main/assets/mhrs-otomatikrandevu.user.js
+*.apk
+*.aab
+*.log
+*.bak
+.vscode/
+.idea/
