@@ -241,4 +241,9 @@ assert.equal(isEmptyListText('Favorilerim\nVeri Yok\n< 0 >'), true);
 assert.equal(isEmptyListText('No Data'), true);
 assert.equal(isEmptyListText('Dr. Ayşe Yılmaz · Randevu Ara'), false);
 assert.equal(isEmptyListText(''), false);
+// Ekran görüntüsündeki durum: 17:30 sonrası, 16–21 Aralık (hafta sonu dahil)
+assert.deepEqual(computeMhrsFilterBuckets('2026-12-16', '2026-12-21', '17:30', ''), ['wd_evening', 'weekend']);
+assert.equal(matchMhrsFilterBucket('Hafta İçi (17:30 Sonrası -23:59 Öncesi)'), 'wd_evening');
+assert.equal(matchMhrsFilterBucket('Hafta Sonu(Cumartesi-Pazar)'), 'weekend');
+assert.equal(matchMhrsFilterBucket('Hafta içi (00:00 Sonrası- 08:30 Öncesi)'), 'wd_early');
 console.log('Tüm testler geçti');

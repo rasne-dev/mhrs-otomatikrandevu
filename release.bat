@@ -83,7 +83,7 @@ if "%DRY_RUN%"=="1" (
     echo [DRY-RUN] Mevcut surum : %CUR_VER% ^(versionCode: %CUR_CODE%^)
     echo [DRY-RUN] Hedef surum  : %NEXT_VER% ^(versionCode: %NEXT_CODE%^)
     echo [DRY-RUN] Dogrulama    : node --check %SCRIPT_FILE% ^&^& node %TEST_FILE%
-    echo [DRY-RUN] APK derleme  : android assembleDebug
+    echo [DRY-RUN] APK derleme  : android assembleRelease
     echo [DRY-RUN] Cikti JS     : %ARTIFACT_JS%
     echo [DRY-RUN] Cikti APK    : %ARTIFACT_APK%
     exit /b 0
@@ -128,23 +128,27 @@ if errorlevel 1 (
 
 if exist "%GRADLE_FILE%" (
     echo [4/4] Android APK derleniyor...
+    if not exist "android\key.properties" (
+        echo [HATA] android\key.properties yok; release imzasi icin Drive yedeginden geri yukleyin.
+        exit /b 1
+    )
     if not exist "%GRADLE_BIN%" (
         echo [HATA] Gradle bulunamadi: %GRADLE_BIN%
         exit /b 1
     )
     pushd android
-    call "%GRADLE_BIN%" assembleDebug --no-daemon --console=plain
+    call "%GRADLE_BIN%" assembleRelease --no-daemon --console=plain
     set "G_ERR=!errorlevel!"
     popd
     if not "!G_ERR!"=="0" (
         echo [HATA] Android APK derlemesi basarisiz.
         exit /b 1
     )
-    if not exist "android\app\build\outputs\apk\debug\app-debug.apk" (
+    if not exist "android\app\build\outputs\apk\release\app-release.apk" (
         echo [HATA] APK ciktisi bulunamadi.
         exit /b 1
     )
-    copy /y "android\app\build\outputs\apk\debug\app-debug.apk" "%ARTIFACT_APK%" >nul
+    copy /y "android\app\build\outputs\apk\release\app-release.apk" "%ARTIFACT_APK%" >nul
     if errorlevel 1 (
         echo [HATA] APK kopyalanamadi.
         exit /b 1

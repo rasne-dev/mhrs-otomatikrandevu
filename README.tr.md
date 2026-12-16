@@ -22,7 +22,7 @@ MHRS'de sürekli gittiğin doktor/klinik için belirlediğin tarih aralığında
 
 ### Telefon (Android — Uygulama APK, Ekran Kapalı / Arka Plan Destekli)
 Firefox veya Tampermonkey kurmadan doğrudan Android uygulaması olarak kullanabilirsin:
-1. Son sürümden [mhrs-takipci.apk](https://github.com/rasne-dev/mhrs-otomatikrandevu/releases/latest/download/mhrs-takipci.apk) dosyasını indirip kur (Android "Bilinmeyen kaynaklar" izni isterse onayla).
+1. Son sürümden [mhrs-takipci.apk](https://github.com/rasne-dev/mhrs-otomatikrandevu/releases/latest/download/mhrs-takipci.apk) dosyasını indirip kur (Android "Bilinmeyen kaynaklar" izni isterse onayla). *0.6.2 veya daha eski bir sürüm kuruluysa bir kez kaldırıp yeniden kur; sonraki güncellemeler normal çalışır.*
 2. Uygulamayı açınca bildirim iznine **İzin ver** de ve üst bardaki **Pil İzni** butonuna 1 kez basıp pil optimizasyonundan muaf tut.
 3. Uygulama içinde `mhrs.gov.tr/vatandas` açılır; giriş yapıp **Favoriler** ekranında panelden **+ Favori / Ara butonu ekle** → **▶ Takibi Başlat** de.
 4. Takip başladığında üstte kalıcı bildirim (`MHRS Takipçi aktif`) görünür; uygulamayı arka plana atsan veya ekranı kapatsan bile kontrol sürer. Uygun randevu açılınca **4 sn sesli alarm** + titreşimli Android bildirimi gelir.

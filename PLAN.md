@@ -24,4 +24,4 @@ MHRS'nin kendi alarmı yalnızca "hiç randevu yoksa" çalışıyor. Hedef: sür
 - MHRS kullanım koşullarının otomasyona bakışı doğrulanmadı.
 
 ## Açık kararlar
-1. Dağıtılan APK hata ayıklama (debug) imzalı; kalıcı bir release anahtarına geçilsin mi?
+1. ~~APK imzası~~ → 0.6.3'te kalıcı release anahtarına geçildi (yedek Drive'da).

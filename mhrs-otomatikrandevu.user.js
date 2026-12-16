@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MHRS Randevu Takipçisi
 // @namespace    https://github.com/rasne-dev/mhrs-otomatikrandevu
-// @version      0.6.2
+// @version      0.6.3
 // @description  MHRS'de seçtiğin doktor/klinik için belirlediğin tarih aralığında randevu açılınca bildirir; istenirse otomatik almayı dener.
 // @author       rasne-dev
 // @match        https://mhrs.gov.tr/*
@@ -1433,14 +1433,15 @@
   // MHRS sonuç listesindeki "Randevu Kriterleri" filtresini seçili saat/tarih aralığına göre uygular (genel aramalarda hız kazandırır).
   function findMhrsFilterButton() {
     const icon = [...document.querySelectorAll('.anticon-filter, [data-icon="filter"]')].find(
-      (el) => isOnScreenVisible(el) && !el.closest('#mhrs-takipci-host, header, nav')
+      (el) => isVisible(el) && !el.closest('#mhrs-takipci-host, header, nav')
     );
     if (icon) {
       const t = icon.closest(CLICKABLE) || icon.parentElement || icon;
-      if (isOnScreenVisible(t)) return t;
+      if (isVisible(t)) return t;
     }
+    // Ekran dışında (sayfa kaydırılmış) olsa da bulunur; tıklamadan önce görünür alana kaydırılır.
     return [...document.querySelectorAll(CLICKABLE)].find((b) => {
-      if (!isOnScreenVisible(b) || b.closest('#mhrs-takipci-host, header, nav')) return false;
+      if (!isVisible(b) || b.closest('#mhrs-takipci-host, header, nav')) return false;
       return /^(arama\s*)?filtre(le|leme)?$|^randevu\s*kriterleri$/i.test(labelOf(b));
     }) || null;
   }
@@ -1454,29 +1455,64 @@
     return null;
   }
 
+  // Onay kutusunun yazısını bulur: label yoksa yalnızca bu kutuyu içeren en yakın üst öğenin metni kullanılır.
+  function filterCheckboxLabel(inp) {
+    let el = inp.closest('label, .ant-checkbox-wrapper') || inp.parentElement;
+    for (let up = 0; el && up < 4; up++, el = el.parentElement) {
+      const t = (el.innerText || '').trim();
+      if (t) return el.querySelectorAll('input[type="checkbox"]').length === 1 ? { el, text: t } : null;
+    }
+    return null;
+  }
+
+  let filterMissLogged = false;
   async function applyMhrsTimeFilterIfAvailable() {
     if (!cfg.timeFrom && !cfg.timeTo) return false;
     const want = new Set(computeMhrsFilterBuckets(cfg.from || todayISO(), cfg.to, cfg.timeFrom, cfg.timeTo));
     if (!want.size || want.size >= 5) return false; // tüm dilimler seçiliyse filtrelemeye gerek yok
-    const filterBtn = findMhrsFilterButton();
-    if (!filterBtn) return false;
-    await humanPause(200, 500);
-    filterBtn.click();
-    const modal = await waitFor(findMhrsFilterModal, 2500, 120);
-    if (!modal) return false;
-    let changed = false;
-    const inputs = [...modal.querySelectorAll('input[type="checkbox"]')];
-    for (const inp of inputs) {
-      const lbl = inp.closest('label') || inp.parentElement;
-      const bucket = matchMhrsFilterBucket(lbl ? lbl.innerText || '' : '');
-      if (!bucket) continue;
-      const shouldCheck = want.has(bucket);
-      if (!!inp.checked !== shouldCheck) {
-        await humanPause(90, 220);
-        (lbl || inp).click();
-        changed = true;
+    // Önceki turdan geç açılmış bir filtre penceresi varsa doğrudan onu kullan.
+    let modal = findMhrsFilterModal();
+    if (!modal) {
+      const filterBtn = findMhrsFilterButton() || await waitFor(findMhrsFilterButton, 3000, 200);
+      if (!filterBtn) {
+        if (!filterMissLogged) {
+          filterMissLogged = true;
+          log('MHRS saat filtresi bulunamadı; saatler sonuçlardan ayıklanacak.');
+        }
+        return false;
+      }
+      filterMissLogged = false;
+      if (filterBtn.scrollIntoView) filterBtn.scrollIntoView({ block: 'center' });
+      await humanPause(250, 600);
+      filterBtn.click();
+      // Yavaş bağlantıda pencere geç açılabilir; erken vazgeçilirse pencere boş seçimle açık kalır.
+      modal = await waitFor(findMhrsFilterModal, 8000, 150);
+      if (!modal) {
+        log('MHRS saat filtresi penceresi açılmadı; saatler sonuçlardan ayıklanacak.');
+        return false;
       }
     }
+    await settle(200, 900);
+    let changed = false;
+    let mismatch = 0;
+    const inputs = [...modal.querySelectorAll('input[type="checkbox"]')];
+    for (const inp of inputs) {
+      const lbl = filterCheckboxLabel(inp);
+      const bucket = lbl ? matchMhrsFilterBucket(lbl.text) : '';
+      if (!bucket) continue;
+      const shouldCheck = want.has(bucket);
+      if (!!inp.checked === shouldCheck) continue;
+      await humanPause(90, 220);
+      lbl.el.click();
+      await sleep(300);
+      if (!!inp.checked !== shouldCheck) {
+        inp.click();
+        await sleep(300);
+      }
+      if (!!inp.checked !== shouldCheck) mismatch++;
+      else changed = true;
+    }
+    if (mismatch) log('MHRS saat filtresinde bazı seçimler işaretlenemedi; saatler sonuçlardan ayıklanacak.');
     if (changed) {
       const applyBtn = [...modal.querySelectorAll(CLICKABLE)].find(
         (b) => isVisible(b) && /^seçimi\s*uygula$/i.test(labelOf(b))

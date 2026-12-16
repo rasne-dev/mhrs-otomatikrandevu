@@ -17,7 +17,7 @@ Watches your regular doctor or clinic on MHRS (Turkey's central hospital appoint
 4. Open `mhrs.gov.tr`; the **MHRS Takipçi** panel appears on the right edge.
 
 ### Android app (works with the screen off)
-1. Download and install [mhrs-takipci.apk](https://github.com/rasne-dev/mhrs-otomatikrandevu/releases/latest/download/mhrs-takipci.apk).
+1. Download and install [mhrs-takipci.apk](https://github.com/rasne-dev/mhrs-otomatikrandevu/releases/latest/download/mhrs-takipci.apk). *If 0.6.2 or older is installed, uninstall it once first; later updates work normally.*
 2. Allow notifications and tap **Pil İzni** once to exempt the app from battery optimization.
 3. Log in to MHRS inside the app, open **Favorites**, add your search buttons from the panel and tap **▶ Takibi Başlat**.
 4. A persistent notification shows tracking is active. When a matching slot opens you get an alarm and a notification with **Book** / **Keep searching** buttons.

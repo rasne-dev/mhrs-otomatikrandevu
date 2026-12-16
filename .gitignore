@@ -12,3 +12,7 @@ android/app/src/main/assets/mhrs-otomatikrandevu.user.js
 *.bak
 .vscode/
 .idea/
+android/key.properties
+android/keystore/
+*.jks
+*.keystore

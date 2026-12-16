@@ -2,6 +2,13 @@ plugins {
     id 'com.android.application'
 }
 
+// Release imzası android/key.properties'ten okunur (git'e girmez, yedeği Drive'da).
+def keyProps = new Properties()
+def keyPropsFile = rootProject.file('key.properties')
+if (keyPropsFile.exists()) {
+    keyPropsFile.withInputStream { keyProps.load(it) }
+}
+
 android {
     namespace 'dev.rasne.mhrstakipci'
     compileSdk 35
@@ -10,13 +17,27 @@ android {
         applicationId 'dev.rasne.mhrstakipci'
         minSdk 26
         targetSdk 35
-        versionCode 43
-        versionName '0.6.2'
+        versionCode 44
+        versionName '0.6.3'
+    }
+
+    signingConfigs {
+        release {
+            if (keyPropsFile.exists()) {
+                storeFile rootProject.file(keyProps['storeFile'])
+                storePassword keyProps['storePassword']
+                keyAlias keyProps['keyAlias']
+                keyPassword keyProps['keyPassword']
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
+            if (keyPropsFile.exists()) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 
